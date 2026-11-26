@@ -9,6 +9,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use serde::Serialize;
@@ -20,6 +21,9 @@ const URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-m
 const NEEDED: [&str; 4] = ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"];
 /// Two threads: as fast as four for a sentence, and lighter (LocalFlow's measure).
 const THREADS: i32 = 2;
+/// How long the model stays loaded after it was last used: it takes about a second to load (while the user is
+/// still speaking, as it is loaded once the microphone opens) and a few hundred MB to keep.
+const IDLE: Duration = Duration::from_secs(180);
 
 /// Where the model is, or would go.
 fn own_dir() -> PathBuf {
@@ -46,16 +50,22 @@ pub struct ModelState {
     pub error: String,
 }
 
-/// The loaded model, loaded on first use and kept, with what Settings shows of it.
+/// The model, loaded only while it is used (from when the microphone opens until `IDLE` after the last
+/// transcription), with what Settings shows of it.
 pub struct Speech {
     engine: Mutex<Option<Arc<Engine>>>,
+    used: Mutex<Instant>,
     model: Mutex<ModelState>,
 }
 
 impl Speech {
     pub fn new() -> Self {
         let state = if model_dir().is_some() { "ready" } else { "missing" };
-        Self { engine: Mutex::new(None), model: Mutex::new(ModelState { state: state.into(), ..Default::default() }) }
+        Self {
+            engine: Mutex::new(None),
+            used: Mutex::new(Instant::now()),
+            model: Mutex::new(ModelState { state: state.into(), ..Default::default() }),
+        }
     }
 
     pub fn model(&self) -> ModelState {
@@ -66,18 +76,57 @@ impl Speech {
         self.model.lock().unwrap().state == "ready"
     }
 
-    /// The engine, loading it the first time (about a second).
-    pub fn engine(&self) -> anyhow::Result<Arc<Engine>> {
+    /// Starts loading the model in the background (the microphone just opened), so it is there by the time the
+    /// speaking ends.
+    pub fn warm(self: &Arc<Self>) {
+        if !self.ready() || self.engine.lock().unwrap().is_some() {
+            return;
+        }
+        let speech = self.clone();
+        std::thread::spawn(move || {
+            if let Err(err) = speech.engine() {
+                log::warn!(target: "isle::voice", "{err:#}");
+            }
+        });
+    }
+
+    /// The engine, loading it if it is not loaded (about a second).
+    pub fn engine(self: &Arc<Self>) -> anyhow::Result<Arc<Engine>> {
+        *self.used.lock().unwrap() = Instant::now();
         let mut engine = self.engine.lock().unwrap();
         if let Some(engine) = engine.as_ref() {
             return Ok(engine.clone());
         }
         let dir = model_dir().context("the speech model is not downloaded")?;
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let loaded = Arc::new(Engine::load(&dir)?);
         log::info!(target: "isle::voice", "speech model loaded from {} in {:?}", dir.display(), started.elapsed());
         *engine = Some(loaded.clone());
+        self.unload_when_idle();
         Ok(loaded)
+    }
+
+    /// Lets the model go once it has not been used for `IDLE` (a transcription still running keeps its own hold
+    /// until it ends).
+    fn unload_when_idle(self: &Arc<Self>) {
+        let speech = Arc::downgrade(self);
+        let _ = std::thread::Builder::new().name("isle-speech-idle".into()).spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(15));
+                let Some(speech) = speech.upgrade() else { return };
+                if speech.used.lock().unwrap().elapsed() < IDLE {
+                    continue;
+                }
+                let mut engine = speech.engine.lock().unwrap();
+                // Used again between the two checks: keep going.
+                if speech.used.lock().unwrap().elapsed() < IDLE {
+                    continue;
+                }
+                *engine = None;
+                log::info!(target: "isle::voice", "speech model unloaded after {:?} unused", IDLE);
+                return;
+            }
+        });
     }
 
     /// Downloads and unpacks the model, telling `changed` as it goes.
@@ -209,7 +258,7 @@ mod tests {
     #[test]
     #[ignore]
     fn transcribes_a_recording() {
-        let speech = super::Speech::new();
+        let speech = std::sync::Arc::new(super::Speech::new());
         let engine = speech.engine().expect("the model");
         let wav = std::fs::read(r"K:\Projects\LocalFlow\localflow\test_audio\sample.wav").expect("the sample");
         // 16-bit PCM after a 44-byte header, 16 kHz mono.

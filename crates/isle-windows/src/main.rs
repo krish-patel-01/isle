@@ -1145,21 +1145,12 @@ fn main() {
                     let settings = dictation_app.settings.lock().unwrap();
                     voice::dictation::Config {
                         on: settings.bool("dictation"),
-                        key: settings.get("dictation-key").as_str().unwrap_or("right-ctrl").to_owned(),
+                        key: settings.get("dictation-key").as_str().unwrap_or("ctrl-win").to_owned(),
                         hands_free: settings.bool("dictation-hands-free"),
                         insert: settings.get("dictation-insert").as_str().unwrap_or("paste").to_owned(),
                         fillers: settings.bool("dictation-fillers"),
                     }
                 };
-                // Loaded ahead, so the first dictation is as quick as the rest.
-                if config().on && voice.speech.ready() {
-                    let preload = voice.clone();
-                    thread::spawn(move || {
-                        if let Err(err) = preload.speech.engine() {
-                            log::warn!(target: "isle::voice", "{err:#}");
-                        }
-                    });
-                }
                 voice::dictation::run(voice, config);
             });
             let system_handle = handle.clone();

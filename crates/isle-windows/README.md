@@ -70,10 +70,12 @@ To work on the island's look without building: `python -m http.server -d crates/
   network changes. Windows may ask to let Isle through its firewall the first time.
 - **Alerts**: plugging the charger in or out, a full or low battery (20, 10 and 5%), going offline, and Bluetooth
   devices connecting with their battery, as Windows Settings shows it. Each has a switch in Settings → Island.
-- **Dictation** (as LocalFlow does it): hold Right Ctrl, speak, let go, and the words are typed where the cursor
-  is; Right Ctrl + Space keeps listening hands-free. The island shows the microphone's wave meanwhile. Speech is
-  turned into text on this computer by NVIDIA's Parakeet (English) through sherpa-onnx, linked into isle.exe;
-  the model (108 MB) is downloaded once from Settings → Voice, or LocalFlow's own is used. Nothing leaves the PC.
+- **Dictation** (as LocalFlow does it; off until turned on in Settings → Voice): hold Ctrl + Windows, speak, let
+  go, and the words are typed where the cursor is; Ctrl + Windows + Space keeps listening hands-free (Right Ctrl or
+  Right Alt can be chosen instead). The island shows the microphone's wave meanwhile. Speech is turned into text on
+  this computer by NVIDIA's Parakeet (English) through sherpa-onnx, linked into isle.exe; the model (108 MB) is
+  downloaded once from Settings → Voice, or LocalFlow's own is used. It is loaded only as the microphone opens and
+  let go after three minutes unused. Nothing leaves the PC.
 - **Voice assistant**: Win+Alt+I (Super+I on GNOME; Win+I is Windows' Settings), or the Assistant page, to talk
   or type. Claude Code answers with your own sign-in, step by step as on GNOME: Isle looks things up for it
   (read-only PowerShell checks, files, apps), does things on the desktop (apps, windows, sound, Wi-Fi, dark mode,

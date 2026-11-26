@@ -335,6 +335,8 @@ impl Assistant {
         })))
         .map_err(|err| log::warn!(target: "isle::assistant", "the microphone would not open: {err:#}"))
         .ok()?;
+        // Loaded while the user speaks.
+        self.voice.speech.warm();
         let judged = loop {
             match verdict.recv_timeout(Duration::from_millis(33)) {
                 Ok(judged) => break Some(judged),

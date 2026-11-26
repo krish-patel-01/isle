@@ -659,9 +659,9 @@ function assistantGroup() {
 
 function voicePage() {
     const on = () => setting('dictation');
-    const keyName = {'right-ctrl': 'Right Ctrl', 'right-alt': 'Right Alt', 'ctrl-win': 'Ctrl + Windows'};
+    const keyName = {'ctrl-win': 'Ctrl + Windows', 'right-ctrl': 'Right Ctrl', 'right-alt': 'Right Alt'};
     const handsFree = depends(switchRow('dictation-hands-free', 'Hands-free', ''), {enabled: on});
-    syncs.push(() => handsFree.setSubtitle(`${keyName[setting('dictation-key')] ?? 'Right Ctrl'} + Space starts ` +
+    syncs.push(() => handsFree.setSubtitle(`${keyName[setting('dictation-key')] ?? 'Ctrl + Windows'} + Space starts ` +
         'listening without holding; press it again to type'));
     return page('voice', 'Voice', 'isle-mic-symbolic', [
         group('Speech', null, [speechModelRow()]),

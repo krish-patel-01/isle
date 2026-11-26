@@ -28,7 +28,7 @@ const RESTORE_AFTER: Duration = Duration::from_secs(1);
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub on: bool,
-    /// "right-ctrl", "right-alt" or "ctrl-win".
+    /// "ctrl-win" (the default), "right-ctrl" or "right-alt".
     pub key: String,
     pub hands_free: bool,
     /// "paste" (the clipboard and Ctrl+V, put back after) or "type" (each character as a key press).
@@ -40,8 +40,8 @@ pub struct Config {
 fn hold_keys(key: &str) -> Vec<Vec<u16>> {
     match key {
         "right-alt" => vec![vec![0xA5]],
-        "ctrl-win" => vec![vec![0x11], vec![0x5B, 0x5C]],
-        _ => vec![vec![0xA3]],
+        "right-ctrl" => vec![vec![0xA3]],
+        _ => vec![vec![0x11], vec![0x5B, 0x5C]],
     }
 }
 
@@ -55,14 +55,24 @@ fn toggle_keys(key: &str) -> Vec<Vec<u16>> {
 /// Left and right modifiers also light up their generic code (Right Ctrl, Ctrl).
 const GENERIC: [(u16, u16); 6] = [(0xA0, 0x10), (0xA1, 0x10), (0xA2, 0x11), (0xA3, 0x11), (0xA4, 0x12), (0xA5, 0x12)];
 
-/// The keys of the combos (and their generic codes): any other held means a shortcut, not dictation.
+/// The keys of the combos: any other held means a shortcut, not dictation. Each side's code comes with its
+/// generic one and a generic one (Ctrl) with both sides' (Left Ctrl, Right Ctrl), as Windows sets both; Right Alt
+/// with Left Ctrl, which Windows presses with it where Right Alt is AltGr.
 fn allowed(combos: &[&[Vec<u16>]]) -> Vec<u16> {
     let mut allowed = Vec::new();
     for groups in combos {
-        for vk in groups.iter().flatten() {
-            allowed.push(*vk);
-            if let Some((_, generic)) = GENERIC.iter().find(|(specific, _)| specific == vk) {
-                allowed.push(*generic);
+        for &vk in groups.iter().flatten() {
+            allowed.push(vk);
+            for &(specific, generic) in &GENERIC {
+                if specific == vk {
+                    allowed.push(generic);
+                }
+                if generic == vk {
+                    allowed.push(specific);
+                }
+            }
+            if vk == 0xA5 {
+                allowed.extend([0xA2, 0x11]);
             }
         }
     }
@@ -155,9 +165,13 @@ impl State {
                 // Only a clean press: not while typing a shortcut.
                 if !self.hold_was_down && !keys::other_down(&allowed) {
                     self.start(voice);
+                    // Held with the Windows key: let go, it would open Start.
+                    if self.mic.is_some() && hold.iter().flatten().any(|&vk| vk == 0x5B) {
+                        insert::keep_start_closed();
+                    }
                 }
             } else if hold_down && self.mic.is_some() && keys::other_down(&allowed) {
-                // Right Ctrl + C: a shortcut, not dictation.
+                // Ctrl + Windows + D: a shortcut, not dictation.
                 self.cancel(voice);
             } else if !hold_down && self.mic.is_some() {
                 self.stop(voice, config, jobs);
@@ -183,6 +197,8 @@ impl State {
         match Mic::start(None) {
             Ok(mic) => {
                 self.mic = Some(mic);
+                // Loaded while the user speaks.
+                voice.speech.warm();
                 voice.show("dictation", "listening", "", false);
             }
             Err(err) => {
@@ -384,6 +400,12 @@ mod insert {
         }
     }
 
+    /// Presses and lets go a key no app uses, so the Windows key held now does not open Start when it is let go
+    /// (Windows opens Start for the Windows key pressed and let go with nothing between).
+    pub fn keep_start_closed() {
+        send(&[key(0xE8, 0, false), key(0xE8, 0, true)]);
+    }
+
     /// Pastes `text` with the clipboard and Ctrl+V, then puts back what was on it, unless something newer is.
     pub fn paste(text: &str) -> bool {
         let previous = imp::read();
@@ -449,7 +471,20 @@ mod insert {
 
 #[cfg(test)]
 mod tests {
-    use super::clean;
+    use super::{allowed, clean, hold_keys, toggle_keys};
+
+    #[test]
+    fn each_side_of_a_held_key_is_part_of_it() {
+        let both = |key: &str| allowed(&[&hold_keys(key), &toggle_keys(key)]);
+        // Ctrl + Windows held with either Ctrl.
+        for vk in [0x11, 0xA2, 0xA3, 0x5B, 0x5C, 0x20] {
+            assert!(both("ctrl-win").contains(&vk), "{vk:#x}");
+        }
+        // Right Alt as AltGr, with the Left Ctrl Windows adds.
+        assert!(both("right-alt").contains(&0xA2));
+        // Shift is still another key.
+        assert!(!both("ctrl-win").contains(&0xA0));
+    }
 
     #[test]
     fn fillers_and_commands_are_cleaned() {
