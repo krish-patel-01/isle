@@ -71,6 +71,8 @@ const TAB_ICON: f64 = header::TAB_ICON;
 /// An even 26 px for every tab (`.isle-tab-box` and its label's line), 10 px in from its ends, its name 6 px from
 /// its icon, the tabs 2 px apart (`.isle-tab`, `.isle-tab-label`, `.isle-tabs`).
 const TAB_HEIGHT: f64 = 26.0;
+/// Alerts that come too often to light up: a new song, the volume or brightness, Caps Lock.
+const UNLIT: [&str; 3] = ["track", "osd", "keyboard"];
 const TAB_PADDING: f64 = header::TAB_PADDING;
 const TAB_LABEL_GAP: f64 = header::TAB_LABEL_GAP;
 const TAB_SPACING: f64 = header::TAB_SPACING;
@@ -2141,7 +2143,11 @@ impl Island {
             let glass = self.look.translucent();
             let lit = holes.and_then(|holes| {
                 let alert = self.alerts.shown.as_ref()?;
-                let (colors, waits, since) = decision::light(alert, glass)?;
+                let (colors, waits, since) = decision::light(alert, glass).or_else(|| {
+                    // Any other alert, lit once in the assistant's own glow as it comes (Settings → Alerts → Light).
+                    (self.last_settings.alert_light && !UNLIT.contains(&alert.key))
+                        .then(|| (self.voice.glow(), false, alert.showed))
+                })?;
                 Some((alert.key, alert.id.clone(), colors, waits, since, holes))
             });
             self.lit_kept = lit.clone();

@@ -145,6 +145,8 @@ pub struct Settings {
     /// Alerts: the charger and the battery (`alert-power`), Bluetooth devices connecting (`alert-bluetooth`), and
     /// a device's battery low (`alert-bluetooth-battery`).
     pub alert_power: bool,
+    /// Every alert lit along the island's edge in the assistant's glow, as an agent's is (`alert-light`).
+    pub alert_light: bool,
     pub alert_bluetooth: bool,
     pub alert_bluetooth_battery: bool,
     /// The playing song's lyrics looked up on LRCLIB (lyrics-online), and on NetEase too when LRCLIB has none
@@ -260,6 +262,7 @@ impl Default for Settings {
             devices_page: false,
             privacy_indicators: true,
             alert_power: true,
+            alert_light: true,
             alert_bluetooth: true,
             alert_bluetooth_battery: true,
             lyrics_online: true,

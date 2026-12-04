@@ -344,6 +344,7 @@ fn row_icon(key: Key) -> (&'static str, bool) {
         Key::ClearAppUsage => symbolic("isle-trash"),
         Key::ResetPageOrder | Key::ResetSettings => symbolic("isle-reset"),
         Key::AlertPower => symbolic("isle-battery-symbolic"),
+        Key::AlertLight => symbolic("isle-sparkle-symbolic"),
         Key::AlertBluetoothBattery => symbolic("isle-battery-low-symbolic"),
         Key::Lyrics | Key::LyricsNetease => symbolic("isle-lyrics"),
         Key::UsageEnabled => symbolic("isle-gauge"),

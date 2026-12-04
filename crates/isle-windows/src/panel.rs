@@ -142,6 +142,7 @@ pub enum Key {
     ResetPageOrder,
     ResetSettings,
     AlertPower,
+    AlertLight,
     AlertBluetooth,
     AlertBluetoothBattery,
     Lyrics,
@@ -1309,6 +1310,15 @@ fn listed(section: Section, settings: &Settings) -> Vec<Group> {
             }
             let mut groups = vec![
                 Group {
+                    title: "Light",
+                    rows: vec![Row {
+                        key: Key::AlertLight,
+                        title: "Light up for alerts",
+                        subtitle: "The assistant\u{2019}s glow runs along the island as an alert comes, in its colours",
+                        control: Control::Switch,
+                    }],
+                },
+                Group {
                     title: "Notifications",
                     rows: notifications,
                 },
@@ -1617,6 +1627,7 @@ pub fn value(key: Key, settings: &Settings, starts_with_windows: bool) -> Value 
         | Key::Update
         | Key::BugReport => Value::On(false),
         Key::AlertPower => Value::On(settings.alert_power),
+        Key::AlertLight => Value::On(settings.alert_light),
         Key::AlertBluetooth => Value::On(settings.alert_bluetooth),
         Key::AlertBluetoothBattery => Value::On(settings.alert_bluetooth_battery),
         Key::ReplaceOsd => Value::On(settings.replace_osd),
@@ -1758,6 +1769,7 @@ pub fn set(settings: &Settings, key: Key, value: Value) -> Settings {
         (Key::AppUsage, Value::On(on)) => next.app_usage = on,
         (Key::DevicesPage, Value::On(on)) => next.devices_page = on,
         (Key::AlertPower, Value::On(on)) => next.alert_power = on,
+        (Key::AlertLight, Value::On(on)) => next.alert_light = on,
         (Key::AlertBluetooth, Value::On(on)) => next.alert_bluetooth = on,
         (Key::AlertBluetoothBattery, Value::On(on)) => next.alert_bluetooth_battery = on,
         (Key::ReplaceOsd, Value::On(on)) => next.replace_osd = on,
