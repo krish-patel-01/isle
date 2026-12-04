@@ -367,6 +367,10 @@ fn row_icon(key: Key) -> (&'static str, bool) {
             symbolic("isle-sparkle-symbolic")
         }
         Key::BotShape => symbolic("isle-image"),
+        Key::Dictation | Key::DictationShortcut | Key::DictationHandsFree => {
+            symbolic("isle-mic-symbolic")
+        }
+        Key::DictationInsert | Key::DictationFillers => symbolic("isle-text"),
         Key::BotColor | Key::BotGlow => symbolic("isle-sun-symbolic"),
         Key::PageTab(name) => symbolic(match name {
             "music" => "isle-music",

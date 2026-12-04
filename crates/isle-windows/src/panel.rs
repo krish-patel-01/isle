@@ -193,6 +193,12 @@ pub enum Key {
     BotShape,
     BotColor,
     BotGlow,
+    /// Dictation: on, its key, hands-free, how the words go in, fillers left out.
+    Dictation,
+    DictationShortcut,
+    DictationHandsFree,
+    DictationInsert,
+    DictationFillers,
     /// A button: the conversation gone now, here and the AI's copy (once asked whether to).
     ClearChat,
     /// What the Assistant page says about the AIs, a line each.
@@ -701,10 +707,65 @@ fn assistant(settings: &Settings) -> Vec<Group> {
             ],
         },
         Group {
+            title: "Dictation",
+            rows: dictation_rows(settings),
+        },
+        Group {
             title: "About the AI",
             rows: notes,
         },
     ]
+}
+
+/// Dictation's keys, as Settings writes them and names them.
+const DICTATION_KEYS: [(&str, &str); 3] = [
+    ("ctrl-win", "Ctrl + Windows"),
+    ("right-ctrl", "Right Ctrl"),
+    ("right-alt", "Right Alt"),
+];
+const DICTATION_KEY_NAMES: [&str; 3] = ["Ctrl + Windows", "Right Ctrl", "Right Alt"];
+/// How the words go in.
+const DICTATION_INSERTS: [(&str, &str); 2] = [("paste", "Paste"), ("type", "Key by key")];
+const DICTATION_INSERT_NAMES: [&str; 2] = ["Paste", "Key by key"];
+
+/// Dictation's rows: the switch, and the rest while it is on.
+fn dictation_rows(settings: &Settings) -> Vec<Row> {
+    let mut rows = vec![Row {
+        key: Key::Dictation,
+        title: "Dictation",
+        subtitle: "Hold the key, speak, and let go: the words are typed where your cursor is, in any app. \
+                   English, on this PC; the speech model (108 MB) downloads the first time",
+        control: Control::Switch,
+    }];
+    if settings.dictation {
+        rows.extend([
+            Row {
+                key: Key::DictationShortcut,
+                title: "Key",
+                subtitle: "Hold it to talk; used with another key, it is a shortcut as before",
+                control: Control::Choice(&DICTATION_KEY_NAMES),
+            },
+            Row {
+                key: Key::DictationHandsFree,
+                title: "Hands-free",
+                subtitle: "The key with Space listens without holding; press it again to type",
+                control: Control::Switch,
+            },
+            Row {
+                key: Key::DictationInsert,
+                title: "Typing",
+                subtitle: "Paste is quickest and puts back what you had copied; key by key never touches the clipboard",
+                control: Control::Choice(&DICTATION_INSERT_NAMES),
+            },
+            Row {
+                key: Key::DictationFillers,
+                title: "Leave out fillers",
+                subtitle: "Um, uh and hmm",
+                control: Control::Switch,
+            },
+        ]);
+    }
+    rows
 }
 
 /// The clipboard's groups (prefs.js's Clipboard and "Never Keep Copies From"): the history and its clearing, then
@@ -1676,6 +1737,13 @@ pub fn value(key: Key, settings: &Settings, starts_with_windows: bool) -> Value 
         }
         Key::VoiceLanguage => Value::Chosen(place(&LANGUAGES, &settings.voice_language)),
         Key::KeepChat => Value::Chosen(place(&KEEP, &settings.voice_keep_chat)),
+        Key::Dictation => Value::On(settings.dictation),
+        Key::DictationShortcut => Value::Chosen(place(&DICTATION_KEYS, &settings.dictation_key)),
+        Key::DictationHandsFree => Value::On(settings.dictation_hands_free),
+        Key::DictationInsert => {
+            Value::Chosen(place(&DICTATION_INSERTS, &settings.dictation_insert))
+        }
+        Key::DictationFillers => Value::On(settings.dictation_fillers),
         Key::VoiceEffort => Value::Chosen(place(&EFFORTS, &settings.voice_claude_effort)),
         Key::UseSelection => Value::On(settings.voice_use_selection),
         Key::ReadNotifications => Value::On(settings.voice_read_notifications),
@@ -1834,6 +1902,17 @@ pub fn set(settings: &Settings, key: Key, value: Value) -> Settings {
         (Key::VoiceEffort, Value::Chosen(i)) => {
             next.voice_claude_effort = EFFORTS[i.min(EFFORTS.len() - 1)].0.into()
         }
+        (Key::Dictation, Value::On(on)) => next.dictation = on,
+        (Key::DictationShortcut, Value::Chosen(i)) => {
+            next.dictation_key = DICTATION_KEYS[i.min(DICTATION_KEYS.len() - 1)].0.into()
+        }
+        (Key::DictationHandsFree, Value::On(on)) => next.dictation_hands_free = on,
+        (Key::DictationInsert, Value::Chosen(i)) => {
+            next.dictation_insert = DICTATION_INSERTS[i.min(DICTATION_INSERTS.len() - 1)]
+                .0
+                .into()
+        }
+        (Key::DictationFillers, Value::On(on)) => next.dictation_fillers = on,
         (Key::KeepChat, Value::Chosen(i)) => {
             next.voice_keep_chat = KEEP[i.min(KEEP.len() - 1)].0.into()
         }

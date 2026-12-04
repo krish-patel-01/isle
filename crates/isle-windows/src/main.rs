@@ -34,6 +34,8 @@ mod desk;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod devices;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod dictation;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod drop_light;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod edit;
@@ -53,6 +55,8 @@ mod lyrics;
 mod media;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod motion;
+#[cfg(old_msvc)]
+mod msvc_stl;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod notifications;
 #[cfg_attr(not(windows), allow(dead_code))]

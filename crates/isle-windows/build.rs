@@ -26,7 +26,49 @@ const RT_MANIFEST: u16 = 24;
 const LANGUAGE: u16 = 0x0409;
 const CODE_PAGE: u16 = 1200;
 
+/// Whether the newest Visual C++ toolset's static C++ library lacks the STL helpers sherpa-onnx's prebuilt
+/// libraries (dictation) call (see src/msvc_stl.rs): then Isle brings its own.
+fn old_msvc() -> bool {
+    let mut newest: Option<(PathBuf, PathBuf)> = None;
+    for root in [
+        r"C:\Program Files\Microsoft Visual Studio",
+        r"C:\Program Files (x86)\Microsoft Visual Studio",
+    ] {
+        let Ok(years) = std::fs::read_dir(root) else {
+            continue;
+        };
+        let editions = years
+            .flatten()
+            .filter_map(|year| std::fs::read_dir(year.path()).ok())
+            .flatten()
+            .flatten();
+        for edition in editions {
+            let Ok(versions) = std::fs::read_dir(edition.path().join(r"VC\Tools\MSVC")) else {
+                continue;
+            };
+            for version in versions.flatten() {
+                let lib = version.path().join("lib").join("x64").join("libcpmt.lib");
+                if lib.is_file()
+                    && newest
+                        .as_ref()
+                        .is_none_or(|(best, _)| version.path() > *best)
+                {
+                    newest = Some((version.path(), lib));
+                }
+            }
+        }
+    }
+    let Some((_, lib)) = newest else {
+        return false;
+    };
+    let Ok(bytes) = std::fs::read(&lib) else {
+        return false;
+    };
+    !bytes.windows(14).any(|window| window == b"__std_remove_8")
+}
+
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(old_msvc)");
     let ico =
         Path::new(env("CARGO_MANIFEST_DIR").as_str()).join("../../packaging/windows/isle.ico");
     println!("cargo:rerun-if-changed=build.rs");
@@ -45,6 +87,9 @@ fn main() {
     // Microsoft's linker makes no manifest of its own: the one here is the only one.
     if env("CARGO_CFG_TARGET_ENV") == "msvc" {
         println!("cargo:rustc-link-arg-bins=/MANIFEST:NO");
+        if old_msvc() {
+            println!("cargo:rustc-cfg=old_msvc");
+        }
     }
 }
 

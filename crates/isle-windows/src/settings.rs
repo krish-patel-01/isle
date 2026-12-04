@@ -223,6 +223,13 @@ pub struct Settings {
     pub bot_shape: String,
     pub bot_color: String,
     pub bot_glow: String,
+    /// Dictation (`dictation`): off until turned on; the key held to talk ("ctrl-win", "right-ctrl", "right-alt"),
+    /// it with Space for hands-free, how the words go in ("paste" or "type") and whether fillers are left out.
+    pub dictation: bool,
+    pub dictation_key: String,
+    pub dictation_hands_free: bool,
+    pub dictation_insert: String,
+    pub dictation_fillers: bool,
     /// What a newer Isle saved that this one doesn't know: kept, and written back as it was.
     #[serde(flatten)]
     pub newer: serde_json::Map<String, serde_json::Value>,
@@ -311,6 +318,11 @@ impl Default for Settings {
             bot_shape: "circle".into(),
             bot_color: "cloud".into(),
             bot_glow: "match".into(),
+            dictation: false,
+            dictation_key: "ctrl-win".into(),
+            dictation_hands_free: true,
+            dictation_insert: "paste".into(),
+            dictation_fillers: true,
             newer: serde_json::Map::new(),
         }
     }

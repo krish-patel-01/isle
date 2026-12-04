@@ -26,6 +26,7 @@ mod copies;
 mod decision;
 mod desk;
 mod devices;
+mod dictation;
 mod field;
 mod focus;
 mod fullscreen;
@@ -218,6 +219,8 @@ struct App {
     agents: agents::Agents,
     assistant: assistant::Service,
     listener: listen::Listener,
+    /// Dictation: hold a key, speak, and the words are typed (dictation.rs).
+    dictation: dictation::Dictation,
     /// The first half of a character typed in two (outside Unicode's first plane).
     high_surrogate: Option<u16>,
     /// The song last told of (its title and artist), so a new one is alerted once.
@@ -504,6 +507,7 @@ unsafe fn start() -> windows::core::Result<App> {
         agents,
         assistant,
         listener: listen::Listener::new(),
+        dictation: dictation::Dictation::default(),
         high_surrogate: None,
         told_song: None,
         hover_tab: None,
@@ -544,6 +548,7 @@ unsafe fn start() -> windows::core::Result<App> {
     app.usage_settings();
     app.lyrics_settings();
     app.voice_shortcut();
+    app.dictation_settings();
     // The assistant as it looks in Settings, beside an alert that asks too.
     decision::set_bot_look(&app.settings);
     // A phase that ran out while Isle was off ends now; one still running ends on time.
@@ -1149,6 +1154,10 @@ impl App {
             }
             listen::MESSAGE => {
                 self.voice_message(wparam);
+                done
+            }
+            dictation::MESSAGE => {
+                self.dictation_message(wparam);
                 done
             }
             WM_TIMER if listen::TIMERS.contains(&wparam.0) => {
@@ -2051,6 +2060,7 @@ impl App {
             self.voice_shortcut();
         }
         self.save_soon();
+        self.dictation_settings();
         self.shelf_settings();
         self.notifications_settings();
         if reshaped {

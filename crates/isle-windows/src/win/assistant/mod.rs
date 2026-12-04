@@ -383,14 +383,11 @@ fn work(
         models::resolve(&mut request);
         let current = || shared.lock().map(|s| s.request == id).unwrap_or(false);
         // Another AI or another model since: started again with it.
-        if running
-            .as_ref()
-            .is_some_and(|e| {
-                e.provider() != request.provider
-                    || e.model() != request.model
-                    || (request.provider == Provider::Claude && e.effort() != request.effort)
-            })
-        {
+        if running.as_ref().is_some_and(|e| {
+            e.provider() != request.provider
+                || e.model() != request.model
+                || (request.provider == Provider::Claude && e.effort() != request.effort)
+        }) {
             running = None;
         }
         // Isle's job, for an AI that starts now, or that takes it with a conversation's first request.

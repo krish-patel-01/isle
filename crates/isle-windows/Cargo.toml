@@ -17,6 +17,7 @@ isle-assistant.workspace = true
 isle-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+regex = "1"
 # Phone sharing is isled's server (src/share): the same request parser, constant-time comparison, ids and QR code.
 httparse.workspace = true
 md5.workspace = true
@@ -30,6 +31,8 @@ windows-numerics = "0.3"
 windows-future = "0.3"
 # Already built for the `windows` crate: the lists WinRT takes (the properties asked of each device).
 windows-collections = "0.3"
+# Dictation's speech to text on this computer (NVIDIA's Parakeet), linked in whole (static, /MT as isle.exe).
+sherpa-onnx = "2.0.1"
 windows = { version = "0.62", features = [
     "ApplicationModel",
     "ApplicationModel_Appointments",

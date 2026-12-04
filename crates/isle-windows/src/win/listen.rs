@@ -485,7 +485,13 @@ const UNSIZED_MAX: u64 = 16 * 1024 * 1024;
 /// Downloads `url` to `path` in pieces (never the whole file in memory), checking its SHA-256 is `sha` and that it
 /// is no bigger than its `size` (when known); tells its progress (0..100) as it goes. Nothing of it stays unless
 /// it all came and checked: no half file, and none in Windows' web cache either (a model is hundreds of MB).
-fn download(url: &str, path: &PathBuf, sha: &str, size: u64, progress: &dyn Fn(u32)) -> bool {
+pub(super) fn download(
+    url: &str,
+    path: &PathBuf,
+    sha: &str,
+    size: u64,
+    progress: &dyn Fn(u32),
+) -> bool {
     use windows::Foundation::Uri;
     use windows::Security::Cryptography::Core::{HashAlgorithmNames, HashAlgorithmProvider};
     use windows::Security::Cryptography::CryptographicBuffer;
