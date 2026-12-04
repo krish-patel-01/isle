@@ -108,7 +108,16 @@ pub enum Trail {
     Level(Fill, String),
     /// A short state, as Caps Lock's "On".
     Status(&'static str),
+    /// A voice's last moments as a few rounded bars, each 0 to 1, the newest on the right (dictation listening).
+    Wave([f64; WAVE_BARS]),
 }
+
+/// The wave's bars: how many, how wide, the gap between them, and their least and greatest height.
+pub const WAVE_BARS: usize = 7;
+const WAVE_BAR: f64 = 3.0;
+const WAVE_GAP: f64 = 3.0;
+const WAVE_LOW: f64 = 3.0;
+const WAVE_HIGH: f64 = 18.0;
 
 /// What changed since the island last looked.
 #[derive(Default)]
@@ -516,6 +525,9 @@ pub fn trail_width(cx: &Cx, trail: &Trail) -> Option<f64> {
         Trail::Status(word) => cx
             .line(word, Style::PeekLevel)
             .map(|t| t.width + cx.px(2.0 * STATUS_PADDING.1)),
+        Trail::Wave(_) => {
+            Some(cx.px(WAVE_BARS as f64 * WAVE_BAR + (WAVE_BARS - 1) as f64 * WAVE_GAP))
+        }
     }
 }
 
@@ -523,6 +535,22 @@ pub fn trail_width(cx: &Cx, trail: &Trail) -> Option<f64> {
 pub fn draw_trail(cx: &Cx, trail: &Trail, (rgb, neutral): ([f64; 3], bool), x: f64, middle: f64) {
     match trail {
         Trail::None => {}
+        Trail::Wave(bars) => {
+            let width = cx.px(WAVE_BAR);
+            for (i, level) in bars.iter().enumerate() {
+                let height = cx.px(WAVE_LOW + (WAVE_HIGH - WAVE_LOW) * level.clamp(0.0, 1.0));
+                let left = x + i as f64 * cx.px(WAVE_BAR + WAVE_GAP);
+                cx.pill(
+                    super::pages::Rect::new(left, middle - height / 2.0, width, height),
+                    width / 2.0,
+                    if neutral {
+                        cx.white(0.92)
+                    } else {
+                        cx.rgba(rgb, 1.0)
+                    },
+                );
+            }
+        }
         Trail::Level(fill, text) => {
             let width = cx.px(LEVEL_WIDTH);
             let height = cx.px(LEVEL_HEIGHT);

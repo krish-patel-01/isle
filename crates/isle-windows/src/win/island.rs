@@ -338,6 +338,10 @@ pub struct Island {
     aura: SpriteVisual,
     aura_surface: CompositionDrawingSurface,
     aura_for: Option<(&'static str, String, bool)>,
+    /// The alert held on the island, its light breathing, until the pointer comes onto it (Settings → Alerts →
+    /// Light, "Breathe until I look"); and the one last seen so, which goes in its own time.
+    pub held: Option<(&'static str, String)>,
+    pub seen: Option<(&'static str, String)>,
     bars: Vec<SpriteVisual>,
     bar_surface: CompositionDrawingSurface,
     bars_dancing: bool,
@@ -535,6 +539,8 @@ impl Island {
             aura,
             aura_surface,
             aura_for: None,
+            held: None,
+            seen: None,
             bars,
             bar_surface,
             bars_dancing: false,
@@ -2143,11 +2149,7 @@ impl Island {
             let glass = self.look.translucent();
             let lit = holes.and_then(|holes| {
                 let alert = self.alerts.shown.as_ref()?;
-                let (colors, waits, since) = decision::light(alert, glass).or_else(|| {
-                    // Any other alert, lit once in the assistant's own glow as it comes (Settings → Alerts → Light).
-                    (self.last_settings.alert_light && !UNLIT.contains(&alert.key))
-                        .then(|| (self.voice.glow(), false, alert.showed))
-                })?;
+                let (colors, waits, since) = self.alert_light(alert, glass)?;
                 Some((alert.key, alert.id.clone(), colors, waits, since, holes))
             });
             self.lit_kept = lit.clone();
@@ -2161,6 +2163,35 @@ impl Island {
         }
         let shown = 1.0 - Curve::OutQuad.at(gone.as_secs_f64() / out.as_secs_f64());
         self.lit_kept.clone().map(|lit| (lit, shown))
+    }
+
+    /// An alert's light: an agent's own (decision.rs), else any other alert's in the assistant's glow, lit as it
+    /// comes (Settings → Alerts → Light), but for those that only pass (the level, the song, Caps Lock).
+    fn alert_light(&self, alert: &Alert, glass: bool) -> Option<decision::Light> {
+        decision::light(alert, glass).or_else(|| {
+            (self.last_settings.alert_light && !UNLIT.contains(&alert.key)).then(|| {
+                let colors =
+                    crate::aura::light_colors(&self.last_settings.alert_light_colors, alert.tone);
+                (colors, self.holds(alert), alert.showed)
+            })
+        })
+    }
+
+    /// Whether `alert` is the one held on the island until the pointer comes onto it.
+    pub fn holds(&self, alert: &Alert) -> bool {
+        self.held
+            .as_ref()
+            .is_some_and(|(key, id)| *key == alert.key && *id == alert.id)
+    }
+
+    /// Whether `alert` may be held until it is seen: any lit one (not one that only passes), not seen already.
+    pub fn may_hold(&self, alert: &Alert) -> bool {
+        !alert.passing()
+            && !UNLIT.contains(&alert.key)
+            && self
+                .seen
+                .as_ref()
+                .is_none_or(|(key, id)| *key != alert.key || *id != alert.id)
     }
 
     /// The light along the alert's edges, when it has one (an agent's ask, or done): drawn over the shape, round
@@ -2184,10 +2215,15 @@ impl Island {
             return;
         };
         let since = since.map(|at| at.elapsed()).unwrap_or_default();
+        // A new alert's, or the same one's now held (or let go): its light set up again.
         let new = self
             .aura_for
             .as_ref()
-            .is_none_or(|(k, i, _)| (*k, i) != (key, &id));
+            .is_none_or(|(k, i, w)| (*k, i, *w) != (key, &id, waits));
+        let held = self
+            .held
+            .as_ref()
+            .is_some_and(|(k, i)| (*k, i) == (key, &id));
         if new {
             let _ = graphics.resize(&self.aura_surface, self.room.0 as u32, self.room.1 as u32);
             let _ = self.aura.SetSize(Vector2 {
@@ -2198,7 +2234,7 @@ impl Island {
             let _ = self.aura.StopAnimation(&HSTRING::from("Opacity"));
             let _ = self.aura.SetOpacity(1.0);
             if waits {
-                let _ = self.breathe();
+                let _ = self.breathe(held);
             }
             self.aura_for = Some((key, id, waits));
         }
@@ -2211,7 +2247,11 @@ impl Island {
         };
         let motion = crate::aura::Motion {
             time: crate::aura::ALERT_TIME,
-            level: crate::aura::level(since, !waits),
+            level: if held {
+                crate::aura::HELD_LEVEL
+            } else {
+                crate::aura::level(since, !waits)
+            },
             work: 0.0,
         };
         let scale = self.scale;
@@ -2232,13 +2272,18 @@ impl Island {
                     &holes,
                     shown,
                 );
+                // As it comes, a comet runs once round the edge (not on one waiting for an answer).
+                if let Some(t) = crate::aura::comet_at(since).filter(|_| !waits) {
+                    let _ = super::aura::comet(context, body, &colors, t, scale, shown);
+                }
             }
         });
     }
 
     /// A few slow breaths of the light, down and back, then still and bright (BREATH_OPACITY, BREATH_MS,
     /// BREATHS, ease-in-out-sine).
-    fn breathe(&self) -> Result<()> {
+    /// Held until seen, it breathes on until then.
+    fn breathe(&self, forever: bool) -> Result<()> {
         use crate::aura::{BREATH, BREATH_OPACITY, BREATHS};
         let compositor = self.root.Compositor()?;
         let animation = compositor.CreateScalarKeyFrameAnimation()?;
@@ -2247,12 +2292,21 @@ impl Island {
             Vector2 { X: 0.63, Y: 1.0 },
         )?;
         animation.InsertKeyFrame(0.0, 1.0)?;
-        animation.InsertKeyFrameWithEasingFunction(1.0, BREATH_OPACITY as f32, &sine)?;
+        let low = if forever {
+            crate::aura::HELD_BREATH_OPACITY
+        } else {
+            BREATH_OPACITY
+        };
+        animation.InsertKeyFrameWithEasingFunction(1.0, low as f32, &sine)?;
         animation.SetDuration(windows::Foundation::TimeSpan {
             Duration: BREATH.as_millis() as i64 * 10_000,
         })?;
-        animation.SetIterationBehavior(AnimationIterationBehavior::Count)?;
-        animation.SetIterationCount(2 * BREATHS as i32)?;
+        if forever {
+            animation.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        } else {
+            animation.SetIterationBehavior(AnimationIterationBehavior::Count)?;
+            animation.SetIterationCount(2 * BREATHS as i32)?;
+        }
         animation.SetDirection(windows::UI::Composition::AnimationDirection::Alternate)?;
         self.aura
             .StartAnimation(&HSTRING::from("Opacity"), &animation)
@@ -2267,9 +2321,14 @@ impl Island {
             return false;
         };
         let glass = self.look.translucent();
-        let light = decision::light(alert, glass).is_some_and(|(_, waits, since)| {
-            since.is_some_and(|at| crate::aura::moving(at.elapsed(), !waits))
-        });
+        let light = self
+            .alert_light(alert, glass)
+            .is_some_and(|(_, waits, since)| {
+                since.is_some_and(|at| {
+                    crate::aura::moving(at.elapsed(), !waits)
+                        || (!waits && crate::aura::comet_at(at.elapsed()).is_some())
+                })
+            });
         light || decision::moving(alert) || alert.moving()
     }
 

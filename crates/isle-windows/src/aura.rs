@@ -30,6 +30,67 @@ pub const PULSE: Duration = Duration::from_millis(900);
 pub const BREATH_OPACITY: f64 = 140.0 / 255.0;
 pub const BREATH: Duration = Duration::from_millis(1400);
 pub const BREATHS: u32 = 4;
+/// An alert held until seen (Settings → Alerts → Light): its light brighter than one at rest, breathing deeper,
+/// so it is hard to miss (K-Isle's).
+pub const HELD_LEVEL: f64 = 0.7;
+pub const HELD_BREATH_OPACITY: f64 = 0.2;
+/// A comet's run round the edge as an alert comes (our build's glow.js: COMET_S), and its tail as a share of the
+/// edge's length (TAIL).
+pub const COMET: Duration = Duration::from_millis(1250);
+pub const COMET_TAIL: f64 = 0.32;
+
+/// The alert light's colours (Settings → Alerts → Light colours): their ids, and their names in the same order.
+pub const LIGHT_COLORS: [(&str, &str); 8] = [
+    ("assistant", "Assistant"),
+    ("aurora", "Aurora"),
+    ("neon", "Neon"),
+    ("sunset", "Sunset"),
+    ("ocean", "Ocean"),
+    ("ember", "Ember"),
+    ("ice", "Ice"),
+    ("own", "Each alert\u{2019}s own"),
+];
+pub const LIGHT_COLOR_NAMES: [&str; 8] = [
+    "Assistant",
+    "Aurora",
+    "Neon",
+    "Sunset",
+    "Ocean",
+    "Ember",
+    "Ice",
+    "Each alert\u{2019}s own",
+];
+
+/// The three colours of the light called `id`; "own" is the alert's `tone` with two around it (the assistant's
+/// when it has none).
+pub fn light_colors(id: &str, tone: Option<[f64; 3]>) -> [[f64; 3]; 3] {
+    match id {
+        "aurora" => [[0.2, 0.95, 0.6], [0.1, 0.75, 0.95], [0.6, 0.4, 1.0]],
+        "neon" => [[1.0, 0.2, 0.75], [0.1, 0.9, 1.0], [0.55, 0.3, 1.0]],
+        "sunset" => [[1.0, 0.3, 0.6], [1.0, 0.55, 0.2], [0.6, 0.3, 1.0]],
+        "ocean" => [[0.15, 0.35, 1.0], [0.2, 0.9, 1.0], [0.4, 1.0, 0.8]],
+        "ember" => [[1.0, 0.25, 0.2], [1.0, 0.65, 0.15], [1.0, 0.85, 0.4]],
+        "ice" => [[0.75, 0.88, 1.0], [0.55, 0.6, 1.0], [0.4, 0.9, 1.0]],
+        "own" => tone.map_or(crate::bot::CLASSIC_GLOW, around),
+        _ => crate::bot::CLASSIC_GLOW,
+    }
+}
+
+/// `c`, a lighter one, and one turned a little round the colour wheel (our build's `paletteAround`).
+fn around(c: [f64; 3]) -> [[f64; 3]; 3] {
+    let lighter = c.map(|v| v + (1.0 - v) * 0.4);
+    let turned = [
+        c[1] * 0.3 + c[0] * 0.7,
+        c[2] * 0.3 + c[1] * 0.7,
+        c[0] * 0.3 + c[2] * 0.7,
+    ];
+    [c, lighter, turned]
+}
+
+/// How far the comet is `since` its alert came, 0 to 1; none once it has run.
+pub fn comet_at(since: Duration) -> Option<f64> {
+    (since < COMET).then(|| since.as_secs_f64() / COMET.as_secs_f64())
+}
 
 /// The light's motion: `time` (s) moves it, `level` (0..1) swells it, `work` (0..1) brightens its streaks.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -187,6 +248,28 @@ pub fn moving(since: Duration, pulses: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_light_has_its_colours_and_the_own_one_follows_the_alert() {
+        assert_eq!(LIGHT_COLORS.len(), LIGHT_COLOR_NAMES.len());
+        for (id, name) in LIGHT_COLORS {
+            assert!(LIGHT_COLOR_NAMES.contains(&name), "{id}");
+        }
+        assert_eq!(light_colors("assistant", None), crate::bot::CLASSIC_GLOW);
+        assert_eq!(light_colors("own", None), crate::bot::CLASSIC_GLOW);
+        assert_eq!(
+            light_colors("own", Some([1.0, 0.0, 0.0]))[0],
+            [1.0, 0.0, 0.0]
+        );
+        assert_ne!(light_colors("neon", None), light_colors("ember", None));
+    }
+
+    #[test]
+    fn the_comet_runs_once() {
+        assert_eq!(comet_at(Duration::ZERO), Some(0.0));
+        assert!(comet_at(COMET / 2).is_some_and(|t| (t - 0.5).abs() < 1e-9));
+        assert_eq!(comet_at(COMET), None);
+    }
 
     #[test]
     fn the_still_light_is_gnome_s() {

@@ -115,7 +115,7 @@ impl Tray {
             hIcon: self.icon,
             ..Default::default()
         };
-        let tip: Vec<u16> = "Isle".encode_utf16().collect();
+        let tip: Vec<u16> = "K-Isle".encode_utf16().collect();
         data.szTip[..tip.len()].copy_from_slice(&tip);
         data
     }

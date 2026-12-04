@@ -13,11 +13,12 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FILL_MODE_ALTERNATE, D2D1_GRADIENT_STOP,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL, D2D1_ELLIPSE,
     D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRIMITIVE_BLEND_ADD,
     D2D1_PRIMITIVE_BLEND_SOURCE_OVER, D2D1_ROUNDED_RECT, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
-    ID2D1Brush, ID2D1DeviceContext5, ID2D1Geometry, ID2D1LinearGradientBrush, ID2D1RenderTarget,
+    ID2D1Brush, ID2D1DeviceContext5, ID2D1Factory, ID2D1Geometry, ID2D1LinearGradientBrush,
+    ID2D1PathGeometry, ID2D1RenderTarget,
 };
 use windows::core::{Interface, Result};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -55,8 +56,16 @@ pub fn draw(
     }
     let rim = aura::rim(body.bottom, body.top, motion, strength, scale, glass);
     let factory = unsafe { context.GetFactory()? };
-    // The light's path: up both sides and along the bottom, round its corners.
-    let sides = unsafe {
+    let sides = sides(&factory, body)?;
+    let flows: Vec<ID2D1LinearGradientBrush> = flows(context, body, colors, &rim, glass)?;
+    draw_rest(
+        context, &factory, shape, body, &rim, &sides, &flows, scale, holes, opacity,
+    )
+}
+
+/// The light's path: down the left side, along the bottom and up the right, round its corners.
+fn sides(factory: &ID2D1Factory, body: Body) -> Result<ID2D1PathGeometry> {
+    unsafe {
         let path = factory.CreatePathGeometry()?;
         let sink = path.Open()?;
         let r = body.radius.max(0.0).min((body.right - body.left) / 2.0);
@@ -82,10 +91,18 @@ pub fn draw(
         sink.AddLine(point(body.right, body.top));
         sink.EndFigure(D2D1_FIGURE_END_OPEN);
         sink.Close()?;
-        path
-    };
-    let flows: Vec<ID2D1LinearGradientBrush> = rim
-        .flows
+        Ok(path)
+    }
+}
+
+fn flows(
+    context: &ID2D1DeviceContext5,
+    body: Body,
+    colors: &[[f64; 3]],
+    rim: &aura::Rim,
+    glass: bool,
+) -> Result<Vec<ID2D1LinearGradientBrush>> {
+    rim.flows
         .iter()
         .map(|flow| {
             let stops: Vec<D2D1_GRADIENT_STOP> = aura::stops(colors, flow, rim.work, glass)
@@ -97,7 +114,22 @@ pub fn draw(
                 .collect();
             gradient(context, &stops, (body.left, 0.0), (body.right, 0.0))
         })
-        .collect::<Result<_>>()?;
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_rest(
+    context: &ID2D1DeviceContext5,
+    factory: &ID2D1Factory,
+    shape: &ID2D1Geometry,
+    body: Body,
+    rim: &aura::Rim,
+    sides: &ID2D1PathGeometry,
+    flows: &[ID2D1LinearGradientBrush],
+    scale: f64,
+    holes: &Holes,
+    opacity: f64,
+) -> Result<()> {
     // Rising from the bottom: gone by the top of the sides.
     let rising = gradient(
         context,
@@ -114,7 +146,7 @@ pub fn draw(
         // Faint strokes, each narrower, so the edge glows softly inwards.
         for i in 0..rim.steps {
             let width = rim.stroke * (1.0 - i as f64 / rim.steps as f64);
-            context.DrawGeometry(&sides, &flows[0], width as f32, None);
+            context.DrawGeometry(sides, &flows[0], width as f32, None);
         }
         // A haze along the bottom, deeper as it swells, with its two brighter streaks: strips of the flow, each as
         // bright as the haze is there (two pixels each: soft light needs no finer).
@@ -136,7 +168,7 @@ pub fn draw(
             y = next;
         }
         // A crisp line of light at the very edge.
-        context.DrawGeometry(&sides, &flows[2], rim.line as f32, None);
+        context.DrawGeometry(sides, &flows[2], rim.line as f32, None);
         context.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
     };
     // In the shape, round the buttons; through each as much as it lets the light through.
@@ -254,5 +286,120 @@ fn gradient(
             None,
             &collection,
         )
+    }
+}
+
+/// A comet `t` (0 to 1) of the way through its run: a white-hot head in a halo, its tail thinning and fading behind
+/// it in `colors`, down one side, along the bottom and up the other (our build's glow.js `_paintComet`).
+pub fn comet(
+    context: &ID2D1DeviceContext5,
+    body: Body,
+    colors: &[[f64; 3]],
+    t: f64,
+    scale: f64,
+    opacity: f64,
+) -> Result<()> {
+    if colors.is_empty() || opacity <= 0.0 {
+        return Ok(());
+    }
+    let factory = unsafe { context.GetFactory()? };
+    let path = sides(&factory, body)?;
+    let total = f64::from(unsafe { path.ComputeLength(None, 0.25)? });
+    if total <= 0.0 {
+        return Ok(());
+    }
+    let tail = (total * aura::COMET_TAIL).clamp(60.0 * scale, 240.0 * scale);
+    let eased = if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    };
+    let head = eased * (total + tail);
+    // In and out softly at its ends.
+    let fade = (t / 0.12).min((1.0 - t) / 0.2).clamp(0.0, 1.0) * opacity;
+    let at = |along: f64| -> Result<Vector2> {
+        let mut point = Vector2::default();
+        unsafe {
+            path.ComputePointAtLength(
+                along.clamp(0.0, total) as f32,
+                None,
+                0.25,
+                Some(&mut point),
+                None,
+            )?
+        };
+        Ok(point)
+    };
+    // Along the colours, head to tail.
+    let tint = |k: f64| -> [f64; 3] {
+        let at = k * (colors.len() - 1) as f64;
+        let i = (at.floor() as usize).min(colors.len() - 1);
+        let j = (i + 1).min(colors.len() - 1);
+        let m = at - i as f64;
+        [0, 1, 2].map(|c| colors[i][c] + (colors[j][c] - colors[i][c]) * m)
+    };
+    let brush = unsafe { context.CreateSolidColorBrush(&color(1.0, 1.0, 1.0, 0.0), None)? };
+    unsafe { context.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_ADD) };
+    // The tail: segments thinning and fading behind the head, white-hot near it.
+    const PIECES: usize = 48;
+    let mut previous: Option<Vector2> = None;
+    for n in 0..=PIECES {
+        let k = n as f64 / PIECES as f64;
+        let along = head - k * tail;
+        if !(0.0..=total).contains(&along) {
+            previous = None;
+            continue;
+        }
+        let point = at(along)?;
+        if let Some(before) = previous {
+            let [r, g, b] = tint(k).map(|v| v + (1.0 - v) * (1.0 - k).powi(3) * 0.6);
+            let alpha = (1.0 - k).powf(1.4) * fade;
+            unsafe {
+                brush.SetColor(&color(r, g, b, alpha));
+                // A soft wide pass, then the bright line.
+                brush.SetOpacity(0.35);
+                context.DrawLine(
+                    before,
+                    point,
+                    &brush,
+                    ((3.0 + 9.0 * (1.0 - k)) * scale) as f32,
+                    None,
+                );
+                brush.SetOpacity(1.0);
+                context.DrawLine(
+                    before,
+                    point,
+                    &brush,
+                    ((0.8 + 3.2 * (1.0 - k)) * scale) as f32,
+                    None,
+                );
+            }
+        }
+        previous = Some(point);
+    }
+    // The head: a white-hot core in a halo of its first colour.
+    if (0.0..=total).contains(&head) {
+        let point = at(head)?;
+        let [r, g, b] = colors[0];
+        for (radius, alpha) in [(26.0, 0.06), (16.0, 0.1), (9.0, 0.18), (5.0, 0.3)] {
+            unsafe {
+                brush.SetColor(&color(r, g, b, alpha * fade));
+                context.FillEllipse(&ellipse(point, radius * scale), &brush);
+            }
+        }
+        unsafe {
+            brush.SetColor(&color(1.0, 1.0, 1.0, 0.9 * fade));
+            context.FillEllipse(&ellipse(point, 2.2 * scale), &brush);
+        }
+    }
+    unsafe { context.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER) };
+    Ok(())
+}
+
+fn ellipse(at: Vector2, radius: f64) -> D2D1_ELLIPSE {
+    D2D1_ELLIPSE {
+        point: at,
+        radiusX: radius as f32,
+        radiusY: radius as f32,
     }
 }

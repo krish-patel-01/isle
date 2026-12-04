@@ -134,6 +134,8 @@ const UPDATE_EVERY_MS: u32 = 3_600_000;
 /// The running timer's phase ends; the alert on show is done.
 const PHASE_TIMER: usize = 5;
 const ALERT_TIMER: usize = 6;
+/// An alert held until seen looks this often whether another waits behind it.
+const HOLD_CHECK_MS: u32 = 1000;
 /// Full screen looked at again a moment after Windows said it changed: its word can come before the window has its
 /// new size (an app leaving full screen, a browser's F11).
 const FULLSCREEN_TIMER: usize = 9;
@@ -161,8 +163,16 @@ const TRIM_MS: u32 = 10_000;
 /// meanwhile, as GNOME's does (controller.js's hover wait). Windows' own hover (TME_HOVER) waits for the pointer to
 /// rest within a few pixels, which a moving hand or a touchpad seldom does.
 const OPEN_TIMER: usize = 94;
-/// Isle started again while it runs (the Start menu, a shortcut): the one running opens Settings.
+/// K-Isle looks for no new versions (its updates come from merging upstream, by hand).
+const LOOKS_FOR_UPDATES: bool = false;
+/// The light's sample alerts (Settings → Alerts → Light → Try), one each this often: posted together, more than the
+/// four that may wait would drop out.
+const SAMPLE_TIMER: usize = 96;
+const SAMPLE_MS: u32 = 2900;
+/// Isle started again while it runs (the Start menu, a shortcut): the one running opens Settings; started with
+/// `--try-alert-light` (TRY_LIGHT as its wparam), it plays the sample alerts instead.
 const AGAIN_MESSAGE: u32 = WM_APP + 70;
+const TRY_LIGHT: usize = 1;
 /// Windows' energy saver turned on or off (its blur behind glass goes with it).
 const EFFECTS_MESSAGE: u32 = WM_APP + 71;
 /// The compositor's rendering device was replaced: everything drawn again.
@@ -221,6 +231,8 @@ struct App {
     listener: listen::Listener,
     /// Dictation: hold a key, speak, and the words are typed (dictation.rs).
     dictation: dictation::Dictation,
+    /// The light's sample alerts still to show.
+    samples: std::collections::VecDeque<Alert>,
     /// The first half of a character typed in two (outside Unicode's first plane).
     high_surrogate: Option<u16>,
     /// The song last told of (its title and artist), so a new one is alerted once.
@@ -323,7 +335,12 @@ pub fn run() {
                 GetWindowThreadProcessId(first, Some(&raw mut process));
                 // This start was the user's: the first may come to the front.
                 let _ = AllowSetForegroundWindow(process);
-                let _ = PostMessageW(Some(first), AGAIN_MESSAGE, WPARAM(0), LPARAM(0));
+                let what = if std::env::args().any(|arg| arg == "--try-alert-light") {
+                    TRY_LIGHT
+                } else {
+                    0
+                };
+                let _ = PostMessageW(Some(first), AGAIN_MESSAGE, WPARAM(what), LPARAM(0));
             }
             return;
         }
@@ -508,6 +525,7 @@ unsafe fn start() -> windows::core::Result<App> {
         assistant,
         listener: listen::Listener::new(),
         dictation: dictation::Dictation::default(),
+        samples: Default::default(),
         high_surrogate: None,
         told_song: None,
         hover_tab: None,
@@ -638,7 +656,7 @@ unsafe fn settings_window_handle() -> windows::core::Result<HWND> {
         CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP,
             class,
-            w!("Isle Settings"),
+            w!("K-Isle Settings"),
             WS_OVERLAPPEDWINDOW,
             x,
             y,
@@ -730,6 +748,9 @@ fn settings_later(asked: Asked) {
                     app.timer_changed();
                 }
             });
+        }
+        Asked::Press(crate::panel::Key::TryAlertLight) => {
+            with_app(|app| app.try_alert_light());
         }
         Asked::Press(crate::panel::Key::ClearAppUsage) => {
             with_app(|app| app.apps_clear());
@@ -927,6 +948,7 @@ impl App {
                     }
                     self.tracking = true;
                     island::frames::event("pointer came");
+                    self.alert_seen();
                     if self.settings.open_on_hover && self.island.state == State::Closed {
                         unsafe {
                             SetTimer(
@@ -1244,8 +1266,16 @@ impl App {
                 }
                 // Not while the pointer rests on it: it goes once the pointer leaves.
                 if self.island.state == State::Alert && self.pointer_on_island() {
+                    self.alert_seen();
                     unsafe {
                         SetTimer(Some(self.island.hwnd), ALERT_TIMER, LEAVE_MS * 3, None);
+                    }
+                    return done;
+                }
+                // Held until seen (Settings → Alerts → Light): it stays, breathing, but makes way for the next.
+                if self.holds_alert() {
+                    unsafe {
+                        SetTimer(Some(self.island.hwnd), ALERT_TIMER, HOLD_CHECK_MS, None);
                     }
                     return done;
                 }
@@ -1256,7 +1286,8 @@ impl App {
                 unsafe {
                     SetTimer(Some(self.island.hwnd), UPDATE_TIMER, UPDATE_EVERY_MS, None);
                 }
-                if self.settings.check_updates {
+                // K-Isle never looks: upstream's changes come in by merging (Settings has no Updates group).
+                if LOOKS_FOR_UPDATES && self.settings.check_updates {
                     self.updates.look();
                 }
                 done
@@ -1342,6 +1373,10 @@ impl App {
                 self.flush();
                 done
             }
+            WM_TIMER if wparam.0 == SAMPLE_TIMER => {
+                self.next_sample();
+                done
+            }
             WM_TIMER if wparam.0 == TRIM_TIMER => {
                 unsafe {
                     let _ = KillTimer(Some(self.island.hwnd), TRIM_TIMER);
@@ -1349,6 +1384,10 @@ impl App {
                 if !self.island.moving() && !self.island.animating() {
                     self.graphics.trim();
                 }
+                done
+            }
+            AGAIN_MESSAGE if wparam.0 == TRY_LIGHT => {
+                self.try_alert_light();
                 done
             }
             AGAIN_MESSAGE => {
@@ -1712,11 +1751,59 @@ impl App {
         }
     }
 
+    /// Whether the alert on show stays on, held until it is seen: Settings asks, it may be held, and none waits
+    /// behind it (the newest is held instead). Held now, its light starts breathing.
+    fn holds_alert(&mut self) -> bool {
+        if !self.settings.alert_hold
+            || self.island.state != State::Alert
+            || self.island.alerts.any_waiting()
+        {
+            return false;
+        }
+        let Some(alert) = self.island.alerts.shown.as_ref() else {
+            return false;
+        };
+        if !self.island.may_hold(alert) {
+            return false;
+        }
+        if !self.island.holds(alert) {
+            self.island.held = Some((alert.key, alert.id.clone()));
+            self.island
+                .animate_for(std::time::Duration::from_millis(100));
+            let _ = self.island.frame(&self.graphics);
+        }
+        true
+    }
+
+    /// The pointer came onto the alert on show: seen, it is held no longer, and goes in its own time once the
+    /// pointer leaves.
+    fn alert_seen(&mut self) {
+        if self.island.state != State::Alert {
+            return;
+        }
+        let Some(alert) = self.island.alerts.shown.as_ref() else {
+            return;
+        };
+        let was_held = self.island.holds(alert);
+        self.island.seen = Some((alert.key, alert.id.clone()));
+        if was_held {
+            self.island.held = None;
+            self.island
+                .animate_for(std::time::Duration::from_millis(100));
+            let _ = self.island.frame(&self.graphics);
+            // Its time again from now, as if it had just come.
+            unsafe {
+                SetTimer(Some(self.island.hwnd), ALERT_TIMER, LEAVE_MS * 3, None);
+            }
+        }
+    }
+
     /// The alert on show is done: the next one, with its own time, or the island closes.
     fn alert_done(&mut self) {
         unsafe {
             let _ = KillTimer(Some(self.island.hwnd), ALERT_TIMER);
         }
+        self.island.held = None;
         if let Some(millis) = self.island.alert_done(&self.graphics, &self.settings) {
             unsafe {
                 SetTimer(Some(self.island.hwnd), ALERT_TIMER, millis, None);
@@ -1838,6 +1925,93 @@ impl App {
             page: Some(pages::Kind::Music),
             ..Alert::default()
         });
+    }
+
+    /// Sample alerts, one after another, so the light can be seen on each (Settings → Alerts → Light → Try).
+    fn try_alert_light(&mut self) {
+        let sample =
+            |key: &'static str, icon: &'static str, title: &str, subtitle: &str, tone| Alert {
+                key,
+                lead: Lead::Icon(icon),
+                title: title.to_owned(),
+                subtitle: subtitle.to_owned(),
+                tone,
+                millis: 2600,
+                ..Default::default()
+            };
+        let samples = [
+            sample(
+                "network",
+                "isle-wifi-off-symbolic",
+                "Offline",
+                "The network connection was lost",
+                Some(crate::look::RED),
+            ),
+            // Its own key, so the two samples both show (a real "Online" takes "Offline"'s place).
+            sample(
+                "network-back",
+                "isle-wifi-symbolic",
+                "Online",
+                "Connected to Home Wi-Fi",
+                Some(crate::look::GREEN),
+            ),
+            Alert {
+                motion: Some(crate::motion::IconMotion::Pulse),
+                ..sample(
+                    "power",
+                    "isle-bolt",
+                    "Charging",
+                    "Battery at 64%",
+                    Some(crate::look::GREEN),
+                )
+            },
+            sample(
+                "bluetooth",
+                "isle-headphones-symbolic",
+                "Headphones connected",
+                "Bluetooth",
+                None,
+            ),
+            sample(
+                "pomodoro",
+                "isle-timer-symbolic",
+                "Time for a break",
+                "Focus done",
+                None,
+            ),
+            sample(
+                "notification",
+                "isle-bell",
+                "New message",
+                "A sample notification",
+                None,
+            ),
+            sample(
+                "dictation",
+                "isle-mic-symbolic",
+                "Typed 12 words",
+                "Dictation",
+                None,
+            ),
+        ];
+        self.samples = samples.into();
+        self.next_sample();
+    }
+
+    /// The next of the light's sample alerts, and the time until the one after.
+    fn next_sample(&mut self) {
+        let next = self.samples.pop_front();
+        let more = next.is_some();
+        if let Some(alert) = next {
+            self.post(alert);
+        }
+        unsafe {
+            if more {
+                SetTimer(Some(self.island.hwnd), SAMPLE_TIMER, SAMPLE_MS, None);
+            } else {
+                let _ = KillTimer(Some(self.island.hwnd), SAMPLE_TIMER);
+            }
+        }
     }
 
     /// Shows `alert` (or lets it wait its turn), and its time.

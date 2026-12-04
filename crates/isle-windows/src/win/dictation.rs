@@ -20,10 +20,9 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 use super::App;
 use super::alert::{Alert, Lead};
-use super::osd::Trail;
+use super::osd::{Trail, WAVE_BARS};
 use crate::dictation::{allowed, clean, has_windows_key, hold_keys, toggle_keys};
 use crate::layout::State;
-use crate::osd::Fill;
 
 /// What its threads send the island's window: what to show changed (wparam 0), or the microphone's level (1).
 pub const MESSAGE: u32 = WM_APP + 61;
@@ -91,9 +90,18 @@ pub struct Dictation {
     shown: Arc<Mutex<Show>>,
     level: Arc<AtomicU32>,
     started: bool,
-    /// What the island showed last, and the level then (for the level's bar to move from).
+    /// What the island showed last, the voice's wave then, and when the wave last moved on.
     drawn: Option<Show>,
-    drawn_level: f64,
+    wave: [f64; WAVE_BARS],
+    waved: Option<Instant>,
+}
+
+/// The wave moves on a bar this often; between, its newest bar takes the loudest moment.
+const WAVE_STEP: Duration = Duration::from_millis(70);
+
+/// The microphone's level (its RMS times four, 0 to 1) as a bar's height: a quiet voice still moves it.
+fn bar(level: f64) -> f64 {
+    (level * 8.0).sqrt().clamp(0.0, 1.0)
 }
 
 impl Dictation {
@@ -155,8 +163,37 @@ struct Job {
 }
 
 /// Reads the keys for good, dictating as Settings say.
+/// The speech model, one for dictation and the assistant both.
+static SPEECH: std::sync::LazyLock<Arc<Speech>> = std::sync::LazyLock::new(Arc::default);
+
+/// Whether the speech model is on this computer.
+pub(super) fn speech_ready() -> bool {
+    model_dir().is_some()
+}
+
+/// Starts loading the speech model (the assistant began listening).
+pub(super) fn warm_speech() {
+    if speech_ready() {
+        SPEECH.warm();
+    }
+}
+
+/// The words in `audio` (16 kHz mono, 16-bit), for the assistant.
+pub(super) fn transcribe(audio: &[i16]) -> Result<String, String> {
+    let engine = SPEECH
+        .engine()
+        .ok_or_else(|| "The speech model would not load".to_owned())?;
+    let audio: Vec<f32> = audio.iter().map(|&s| f32::from(s) / 32768.0).collect();
+    Ok(engine.transcribe(&audio))
+}
+
+/// Downloads the speech model (the assistant's Set up), telling how far it is.
+pub(super) fn fetch_model(progress: &dyn Fn(u32)) -> bool {
+    fetch(progress)
+}
+
 fn run(config: &Mutex<Config>, tell: &Tell) {
-    let speech = Arc::new(Speech::default());
+    let speech = SPEECH.clone();
     let (jobs, inbox) = channel::<Job>();
     {
         let (tell, speech) = (tell.clone(), speech.clone());
@@ -498,8 +535,9 @@ impl Engine {
         if audio.is_empty() {
             return String::new();
         }
+        let audio = louder(audio);
         let stream = self.recognizer.create_stream();
-        stream.accept_waveform(RATE as i32, audio);
+        stream.accept_waveform(RATE as i32, &audio);
         self.recognizer.decode(&stream);
         stream
             .get_result()
@@ -508,7 +546,21 @@ impl Engine {
     }
 }
 
-/// A recording in progress: Windows' default microphone, 16 kHz mono 16-bit (Windows converting), on a thread.
+/// A quiet recording brought up to speaking level (a quiet microphone, or one far away): its loudest sample to
+/// LOUDEST, by at most MOST_GAIN, so a silent one stays silent.
+fn louder(audio: &[f32]) -> Vec<f32> {
+    const LOUDEST: f32 = 0.8;
+    const MOST_GAIN: f32 = 100.0;
+    let peak = audio.iter().fold(0f32, |m, s| m.max(s.abs()));
+    let gain = if peak > 0.0 {
+        (LOUDEST / peak).clamp(1.0, MOST_GAIN)
+    } else {
+        1.0
+    };
+    audio.iter().map(|s| (s * gain).clamp(-1.0, 1.0)).collect()
+}
+
+/// A recording in progress: Windows' default microphone, 16 kHz mono 32-bit float (Windows converting), on a thread.
 struct Mic {
     stop: Arc<AtomicBool>,
     level: Arc<AtomicU32>,
@@ -578,13 +630,15 @@ fn record(stop: &AtomicBool, level: &AtomicU32, ready: &Sender<bool>) -> Vec<f32
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
             let device = devices.GetDefaultAudioEndpoint(eCapture, eConsole).ok()?;
             let client = device.Activate::<IAudioClient>(CLSCTX_ALL, None).ok()?;
+            // 32-bit float (WAVE_FORMAT_IEEE_FLOAT), Windows converting from the microphone's own: some drivers
+            // hand converted 16-bit PCM over as silence.
             let format = WAVEFORMATEX {
-                wFormatTag: 1,
+                wFormatTag: 3,
                 nChannels: 1,
                 nSamplesPerSec: RATE,
-                nAvgBytesPerSec: RATE * 2,
-                nBlockAlign: 2,
-                wBitsPerSample: 16,
+                nAvgBytesPerSec: RATE * 4,
+                nBlockAlign: 4,
+                wBitsPerSample: 32,
                 cbSize: 0,
             };
             let flags =
@@ -617,9 +671,10 @@ fn record(stop: &AtomicBool, level: &AtomicU32, ready: &Sender<bool>) -> Vec<f32
                         if flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0 || data.is_null() {
                             chunk.extend(std::iter::repeat_n(0.0, frames as usize));
                         } else {
-                            let samples =
-                                std::slice::from_raw_parts(data as *const i16, frames as usize);
-                            chunk.extend(samples.iter().map(|&s| f32::from(s) / 32768.0));
+                            chunk.extend_from_slice(std::slice::from_raw_parts(
+                                data as *const f32,
+                                frames as usize,
+                            ));
                         }
                         let _ = capture.ReleaseBuffer(frames);
                     }
@@ -928,13 +983,25 @@ impl App {
             return;
         }
         let fresh = self.dictation.drawn.as_ref() != Some(&shown);
-        let from = if fresh {
-            0.0
+        let now = Instant::now();
+        let wave = &mut self.dictation.wave;
+        if fresh {
+            *wave = [0.0; WAVE_BARS];
+            self.dictation.waved = Some(now);
+        }
+        if self
+            .dictation
+            .waved
+            .is_none_or(|at| now.duration_since(at) >= WAVE_STEP)
+        {
+            wave.rotate_left(1);
+            wave[WAVE_BARS - 1] = bar(level);
+            self.dictation.waved = Some(now);
         } else {
-            self.dictation.drawn_level
-        };
+            wave[WAVE_BARS - 1] = wave[WAVE_BARS - 1].max(bar(level));
+        }
+        let wave = *wave;
         self.dictation.drawn = Some(shown.clone());
-        self.dictation.drawn_level = level;
         let (title, subtitle, trail, millis, icon) = match shown {
             Show::Nothing => {
                 if self.island.alerts.remove(KEY, "") && self.island.state == State::Alert {
@@ -956,15 +1023,7 @@ impl App {
                     "Let go to type"
                 }
                 .to_owned(),
-                Trail::Level(
-                    Fill {
-                        to: level,
-                        from,
-                        since: Instant::now(),
-                        fresh,
-                    },
-                    String::new(),
-                ),
+                Trail::Wave(wave),
                 10 * 60 * 1000,
                 "isle-mic-symbolic",
             ),
@@ -1014,5 +1073,52 @@ impl App {
             trail,
             ..Default::default()
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_quiet_recording_is_brought_up_and_silence_left_alone() {
+        let quiet = [0.02, -0.04, 0.01];
+        let up = louder(&quiet);
+        assert!((up[1] + 0.8).abs() < 1e-6);
+        assert_eq!(louder(&[0.0; 4]), vec![0.0; 4]);
+        // Already loud: as it was.
+        assert_eq!(louder(&[0.9, -0.5]), vec![0.9, -0.5]);
+    }
+
+    /// Records two seconds from the default microphone and says what came: `cargo test -- --ignored mic_records`.
+    #[test]
+    #[ignore = "needs a microphone"]
+    fn mic_records() {
+        let mic = Mic::start().expect("the microphone opens");
+        std::thread::sleep(Duration::from_secs(2));
+        let heard = mic.stop();
+        let peak = heard.iter().fold(0f32, |m, s| m.max(s.abs()));
+        let zeros = heard.iter().filter(|s| **s == 0.0).count();
+        println!("{} samples, peak {peak:.5}, zeros {zeros}", heard.len());
+        assert!(heard.len() > RATE as usize, "two seconds of samples");
+        assert!(peak > 0.0, "not all silence");
+    }
+
+    /// Transcribes a 16 kHz mono 16-bit WAV named by ISLE_DICTATION_WAV with the model installed.
+    #[test]
+    #[ignore = "needs the model and a recording"]
+    fn transcribes_a_recording() {
+        let path = std::env::var("ISLE_DICTATION_WAV").expect("ISLE_DICTATION_WAV");
+        let bytes = std::fs::read(path).unwrap();
+        let data = bytes.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let audio: Vec<f32> = bytes[data..]
+            .chunks_exact(2)
+            .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0 * 0.05)
+            .collect();
+        let dir = std::env::var("ISLE_DICTATION_MODEL").expect("ISLE_DICTATION_MODEL");
+        let engine = Engine::load(Path::new(&dir)).expect("the model loads");
+        let text = engine.transcribe(&audio);
+        println!("heard: {text}");
+        assert!(text.to_lowercase().contains("ship"), "{text}");
     }
 }

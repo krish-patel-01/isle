@@ -9,7 +9,8 @@
 //! local network, as NetworkManager's "site"). Sleep drops the connection until the computer is awake again: as
 //! isled does, the first reading after sleeping or waking is never told.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
@@ -46,7 +47,8 @@ static SLEEPS: AtomicU32 = AtomicU32::new(0);
 
 pub struct Service {
     window: usize,
-    offline: std::sync::Arc<AtomicBool>,
+    /// What changed since the last look: lost, or back (on this network, by its name).
+    change: std::sync::Arc<Mutex<Option<Change>>>,
     started: bool,
 }
 
@@ -54,7 +56,7 @@ impl Service {
     pub fn start(hwnd: HWND) -> Self {
         Self {
             window: hwnd.0 as usize,
-            offline: Default::default(),
+            change: Default::default(),
             started: false,
         }
     }
@@ -64,20 +66,27 @@ impl Service {
         if std::mem::replace(&mut self.started, true) {
             return;
         }
-        let (window, offline) = (self.window, self.offline.clone());
+        let (window, change) = (self.window, self.change.clone());
         let _ = std::thread::Builder::new()
             .name("isle-network".into())
             .stack_size(256 * 1024)
-            .spawn(move || run(window, &offline));
+            .spawn(move || run(window, &change));
     }
 
-    /// Whether it dropped since the last look.
-    fn take(&self) -> bool {
-        self.offline.swap(false, Ordering::Relaxed)
+    /// What changed since the last look.
+    fn take(&self) -> Option<Change> {
+        self.change.lock().ok()?.take()
     }
 }
 
-fn run(window: usize, offline: &AtomicBool) {
+/// The network lost, or back on the network named.
+#[derive(Debug, Clone, PartialEq)]
+enum Change {
+    Offline,
+    Online(String),
+}
+
+fn run(window: usize, change: &Mutex<Option<Change>>) {
     unsafe {
         if RoInitialize(RO_INIT_MULTITHREADED).is_err() {
             return;
@@ -102,14 +111,31 @@ fn run(window: usize, offline: &AtomicBool) {
             before = None;
         }
         sleeps = after;
-        if crate::osd::went_offline(before, now) {
-            offline.store(true, Ordering::Relaxed);
+        let told = if crate::osd::went_offline(before, now) {
+            Some(Change::Offline)
+        } else if crate::osd::came_back(before, now) {
+            Some(Change::Online(network_name()))
+        } else {
+            None
+        };
+        if let Some(told) = told {
+            if let Ok(mut change) = change.lock() {
+                *change = Some(told);
+            }
             unsafe {
                 let _ = PostMessageW(Some(HWND(window as *mut _)), MESSAGE, WPARAM(0), LPARAM(0));
             }
         }
         before = Some(now);
     }
+}
+
+/// The name of the network Windows is on (a Wi-Fi network's own), or none.
+fn network_name() -> String {
+    NetworkInformation::GetInternetConnectionProfile()
+        .and_then(|profile| profile.ProfileName())
+        .map(|name| name.to_string())
+        .unwrap_or_default()
 }
 
 /// Whether Windows has a connection: to the internet, or at least the local network.
@@ -159,7 +185,27 @@ impl App {
     /// The network dropped: "Offline", as GNOME says it, unless its alert is off or a focus session holds alerts
     /// back (GNOME's Do Not Disturb in `_postSystemAlert`).
     pub(super) fn online_message(&mut self) {
-        if !self.online.take() || !self.settings.alert_network || self.quiet() {
+        let Some(change) = self.online.take() else {
+            return;
+        };
+        if !self.settings.alert_network || self.quiet() {
+            return;
+        }
+        if let Change::Online(name) = change {
+            // Back (our build's "Online"), on the network named.
+            self.post(Alert {
+                key: "network",
+                lead: Lead::Icon("isle-wifi-symbolic"),
+                title: "Online".to_owned(),
+                subtitle: if name.is_empty() {
+                    "The network connection is back".to_owned()
+                } else {
+                    format!("Connected to {name}")
+                },
+                tone: Some(crate::look::GREEN),
+                millis: STATUS_MS,
+                ..Default::default()
+            });
             return;
         }
         self.post(Alert {

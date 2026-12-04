@@ -824,8 +824,11 @@ pub fn plain_title(cx: &Cx, alert: &Alert) -> (Option<Text>, usize) {
     title(cx, alert, cx.px(TITLE_WRAP_WIDTH))
 }
 
+/// An alert's light: its colours, whether it waits (breathing), and since when it is lit.
+pub type Light = ([[f64; 3]; 3], bool, Option<Instant>);
+
 /// Whether `alert`'s light breathes or pulses, and its colours: what the island draws under it.
-pub fn light(alert: &Alert, glass: bool) -> Option<([[f64; 3]; 3], bool, Option<Instant>)> {
+pub fn light(alert: &Alert, glass: bool) -> Option<Light> {
     let decision = alert.decision.as_deref()?;
     let glow = decision.glow?;
     Some((glow.colors(glass), decision.waits, decision.shown_at))

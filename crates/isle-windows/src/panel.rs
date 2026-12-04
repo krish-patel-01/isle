@@ -128,6 +128,8 @@ pub enum Key {
     TrackPeek,
     /// A page's shortcut, by the page's name.
     PageShortcut(&'static str),
+    /// Upstream's: K-Isle shows no Updates group (kept so merging upstream stays simple).
+    #[allow(dead_code)]
     CheckUpdates,
     /// The Calendar page's: alerts before events, how long before, and the world clocks.
     EventAlerts,
@@ -143,6 +145,9 @@ pub enum Key {
     ResetSettings,
     AlertPower,
     AlertLight,
+    AlertLightColors,
+    AlertHold,
+    TryAlertLight,
     AlertBluetooth,
     AlertBluetoothBattery,
     Lyrics,
@@ -186,6 +191,8 @@ pub enum Key {
     VoiceModel,
     /// How hard Claude thinks (`voice-claude-effort`).
     VoiceEffort,
+    /// Not shown: Parakeet hears English only (the setting is kept for upstream's Whisper).
+    #[allow(dead_code)]
     VoiceLanguage,
     KeepChat,
     UseSelection,
@@ -204,7 +211,9 @@ pub enum Key {
     /// What the Assistant page says about the AIs, a line each.
     AboutAi(u8),
     /// Where updating stands, with its button (Update, Check now, Try again); and the bug report, copied.
+    #[allow(dead_code)]
     Update,
+    #[allow(dead_code)]
     BugReport,
 }
 
@@ -347,6 +356,7 @@ const LANGUAGES: [(&str, &str); 4] = [
     ("id", "Indonesian"),
     ("en", "English"),
 ];
+#[allow(dead_code)]
 const LANGUAGE_NAMES: [&str; 4] = [
     "Any (detected)",
     "Indonesian or English",
@@ -643,12 +653,6 @@ fn assistant(settings: &Settings) -> Vec<Group> {
                     control: Control::Choice(&EFFORT_NAMES),
                 },
                 Row {
-                    key: Key::VoiceLanguage,
-                    title: "Language",
-                    subtitle: "The language you speak",
-                    control: Control::Choice(&LANGUAGE_NAMES),
-                },
-                Row {
                     key: Key::KeepChat,
                     title: "Keep the conversation",
                     subtitle: "Never more than a day; then it is deleted, with the AI\u{2019}s copy",
@@ -813,62 +817,18 @@ fn clipboard(settings: &Settings) -> Vec<Group> {
     ]
 }
 
-/// The About page's groups: where updating stands and the switch to look (prefs.js's `updateRows`), the bug
-/// report, and the reset.
-fn about(settings: &Settings) -> Vec<Group> {
-    let notes = notes();
-    let (title, subtitle, button) = crate::updating::update_row(
-        &notes.update,
-        settings.check_updates,
-        notes.now,
-        notes.offset,
-    );
-    vec![
-        Group {
-            title: "Updates",
-            rows: vec![
-                Row {
-                    key: Key::Update,
-                    title: kept(&title),
-                    subtitle: kept(&subtitle),
-                    control: button.map_or(Control::Note, Control::Button),
-                },
-                Row {
-                    key: Key::CheckUpdates,
-                    title: "Look for new versions",
-                    subtitle: "Once a day, on GitHub; Isle says when one is out and updates in a click",
-                    control: Control::Switch,
-                },
-            ],
-        },
-        Group {
-            title: "Help",
-            rows: vec![Row {
-                key: Key::BugReport,
-                title: "Copy a bug report",
-                subtitle: if notes.report_copied {
-                    "Copied: paste it in a new issue at github.com/zickrian/isle/issues"
-                } else {
-                    "Versions, displays, settings, recent errors; nothing personal"
-                },
-                // Copied, the button leads to where it is pasted.
-                control: Control::Button(if notes.report_copied {
-                    "Open GitHub"
-                } else {
-                    "Copy"
-                }),
-            }],
-        },
-        Group {
-            title: "Settings",
-            rows: vec![Row {
-                key: Key::ResetSettings,
-                title: "Reset all settings",
-                subtitle: "Back to how Isle came; your data stays",
-                control: Control::Button("Reset"),
-            }],
-        },
-    ]
+/// The About page's groups: K-Isle is a build of its own, which neither looks for updates nor reports to
+/// upstream's GitHub (upstream's changes come in by merging): only the reset.
+fn about(_settings: &Settings) -> Vec<Group> {
+    vec![Group {
+        title: "Settings",
+        rows: vec![Row {
+            key: Key::ResetSettings,
+            title: "Reset all settings",
+            subtitle: "Back to how K-Isle came; your data stays",
+            control: Control::Button("Reset"),
+        }],
+    }]
 }
 
 /// How long before an event its alert comes: GNOME's 1 to 60 minutes (`event-alert-minutes`), as a choice.
@@ -1372,12 +1332,32 @@ fn listed(section: Section, settings: &Settings) -> Vec<Group> {
             let mut groups = vec![
                 Group {
                     title: "Light",
-                    rows: vec![Row {
-                        key: Key::AlertLight,
-                        title: "Light up for alerts",
-                        subtitle: "The assistant\u{2019}s glow runs along the island as an alert comes, in its colours",
-                        control: Control::Switch,
-                    }],
+                    rows: vec![
+                        Row {
+                            key: Key::AlertLight,
+                            title: "Light up for alerts",
+                            subtitle: "The assistant\u{2019}s glow runs along the island as an alert comes, in its colours",
+                            control: Control::Switch,
+                        },
+                        Row {
+                            key: Key::AlertLightColors,
+                            title: "Colours",
+                            subtitle: "The glow and the comet that runs round the edge",
+                            control: Control::Choice(&crate::aura::LIGHT_COLOR_NAMES),
+                        },
+                        Row {
+                            key: Key::AlertHold,
+                            title: "Breathe until I look",
+                            subtitle: "An alert stays, its light breathing, until you point at the island",
+                            control: Control::Switch,
+                        },
+                        Row {
+                            key: Key::TryAlertLight,
+                            title: "See it",
+                            subtitle: "A few sample alerts, one after another, each lit as it comes",
+                            control: Control::Button("Try"),
+                        },
+                    ],
                 },
                 Group {
                     title: "Notifications",
@@ -1680,6 +1660,7 @@ pub fn value(key: Key, settings: &Settings, starts_with_windows: bool) -> Value 
         Key::ClearAppUsage
         | Key::ResetPageOrder
         | Key::ResetSettings
+        | Key::TryAlertLight
         | Key::ClearClipboard
         | Key::IgnoredApp(_)
         | Key::AddIgnoredApp
@@ -1689,6 +1670,11 @@ pub fn value(key: Key, settings: &Settings, starts_with_windows: bool) -> Value 
         | Key::BugReport => Value::On(false),
         Key::AlertPower => Value::On(settings.alert_power),
         Key::AlertLight => Value::On(settings.alert_light),
+        Key::AlertHold => Value::On(settings.alert_hold),
+        Key::AlertLightColors => Value::Chosen(place(
+            &crate::aura::LIGHT_COLORS,
+            &settings.alert_light_colors,
+        )),
         Key::AlertBluetooth => Value::On(settings.alert_bluetooth),
         Key::AlertBluetoothBattery => Value::On(settings.alert_bluetooth_battery),
         Key::ReplaceOsd => Value::On(settings.replace_osd),
@@ -1838,6 +1824,11 @@ pub fn set(settings: &Settings, key: Key, value: Value) -> Settings {
         (Key::DevicesPage, Value::On(on)) => next.devices_page = on,
         (Key::AlertPower, Value::On(on)) => next.alert_power = on,
         (Key::AlertLight, Value::On(on)) => next.alert_light = on,
+        (Key::AlertHold, Value::On(on)) => next.alert_hold = on,
+        (Key::AlertLightColors, Value::Chosen(i)) => {
+            let colors = &crate::aura::LIGHT_COLORS;
+            next.alert_light_colors = colors[i.min(colors.len() - 1)].0.into()
+        }
         (Key::AlertBluetooth, Value::On(on)) => next.alert_bluetooth = on,
         (Key::AlertBluetoothBattery, Value::On(on)) => next.alert_bluetooth_battery = on,
         (Key::ReplaceOsd, Value::On(on)) => next.replace_osd = on,
@@ -2121,13 +2112,13 @@ mod tests {
                 .find(|row| row.key == key)
                 .unwrap()
         };
-        let update = row(Section::About, Key::Update);
-        assert_eq!(update.title, "Isle 9.9.9 is out");
-        assert_eq!(update.control, Control::Button("Update"));
-        assert_eq!(
-            row(Section::About, Key::BugReport).control,
-            Control::Button("Copy")
-        );
+        // K-Isle's About page: no update, no bug report, only the reset.
+        let about: Vec<Key> = groups(Section::About, &settings)
+            .into_iter()
+            .flat_map(|group| group.rows)
+            .map(|row| row.key)
+            .collect();
+        assert_eq!(about, [Key::ResetSettings]);
         assert_eq!(
             row(Section::Assistant, Key::ClearChat).control,
             Control::Button("Clear\u{2026}")
@@ -2138,15 +2129,10 @@ mod tests {
             notes.report_copied = true;
             notes.update.updating = crate::updating::Updating::Downloading("9.9.9".into());
         }));
-        // Nothing to press while it downloads, nor with no conversation; the report's button leads to GitHub.
-        assert_eq!(row(Section::About, Key::Update).control, Control::Note);
+        // Nothing to press with no conversation.
         assert_eq!(
             row(Section::Assistant, Key::ClearChat).control,
             Control::Note
-        );
-        assert_eq!(
-            row(Section::About, Key::BugReport).control,
-            Control::Button("Open GitHub")
         );
         // The AIs found here have their rows, whatever the settings say; why a hook couldn't go in, in its own.
         let refused =
@@ -2341,7 +2327,8 @@ mod tests {
             .flat_map(|g| g.rows)
             .map(|r| r.title)
             .collect();
-        assert!(titles.contains(&"Language"), "{titles:?}");
+        // Parakeet hears English only: no language to choose either (the old answer stays in the file).
+        assert!(!titles.contains(&"Language"), "{titles:?}");
         assert!(!titles.contains(&"Speech recognition"), "{titles:?}");
         assert_eq!(
             (old.shape, old.voice_language.as_str()),

@@ -110,6 +110,11 @@ pub fn went_offline(before: Option<bool>, now: bool) -> bool {
     before == Some(true) && !now
 }
 
+/// Whether the network came back after it was lost (our build's "Online"): never just after waking.
+pub fn came_back(before: Option<bool>, now: bool) -> bool {
+    before == Some(false) && now
+}
+
 /// Eased out, quickly then settling (Clutter's EASE_OUT_CUBIC).
 pub fn ease_out_cubic(t: f64) -> f64 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
@@ -212,6 +217,15 @@ impl Glyph {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_coming_back_after_losing_it_is_online() {
+        use super::came_back;
+        assert!(came_back(Some(false), true));
+        assert!(!came_back(None, true));
+        assert!(!came_back(Some(true), true));
+        assert!(!came_back(Some(false), false));
+    }
+
     use super::*;
 
     #[test]

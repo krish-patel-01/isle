@@ -344,7 +344,9 @@ fn row_icon(key: Key) -> (&'static str, bool) {
         Key::ClearAppUsage => symbolic("isle-trash"),
         Key::ResetPageOrder | Key::ResetSettings => symbolic("isle-reset"),
         Key::AlertPower => symbolic("isle-battery-symbolic"),
-        Key::AlertLight => symbolic("isle-sparkle-symbolic"),
+        Key::AlertLight | Key::AlertLightColors | Key::AlertHold | Key::TryAlertLight => {
+            symbolic("isle-sparkle-symbolic")
+        }
         Key::AlertBluetoothBattery => symbolic("isle-battery-low-symbolic"),
         Key::Lyrics | Key::LyricsNetease => symbolic("isle-lyrics"),
         Key::UsageEnabled => symbolic("isle-gauge"),
@@ -711,7 +713,7 @@ impl SettingsWindow {
                 );
             }
             // Above the list, Isle and its version, as Windows' Settings has the account there.
-            if let Ok(name) = Text::new(graphics, "Isle", &heading_font, 0.0) {
+            if let Ok(name) = Text::new(graphics, "K-Isle", &heading_font, 0.0) {
                 let _ = name.draw(context, 22.0 * s, PAGE_TOP * s, ui.text);
                 if let Ok(version) = Text::new(
                     graphics,
@@ -961,7 +963,7 @@ impl SettingsWindow {
                     let lit = target.is_some() && hover == Some(Spot::Link(link));
                     let ink = if target.is_some() {
                         ui.accent
-                    } else if words.starts_with("Isle") {
+                    } else if words.starts_with("K-Isle") {
                         ui.text
                     } else {
                         ui.secondary
@@ -2517,23 +2519,19 @@ fn draw_row(
     }
 }
 
-/// The About page's lines and links: (words, link), after its Updates group.
-const ABOUT: [(&str, Option<&str>); 4] = [
+/// The About page's lines and links: (words, link), after its groups.
+const ABOUT: [(&str, Option<&str>); 3] = [
     (
-        concat!("Isle ", env!("CARGO_PKG_VERSION"), " for Windows"),
+        concat!("K-Isle ", env!("CARGO_PKG_VERSION"), " for Windows"),
+        None,
+    ),
+    (
+        "Our own build of Isle by zickrian, with dictation, alert lights and more",
         None,
     ),
     (
         "Free and open source, under the GNU General Public License",
         None,
-    ),
-    (
-        "Source code on GitHub",
-        Some("https://github.com/zickrian/isle"),
-    ),
-    (
-        "Report a problem",
-        Some("https://github.com/zickrian/isle/issues"),
     ),
 ];
 

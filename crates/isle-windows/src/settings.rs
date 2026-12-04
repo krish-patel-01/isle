@@ -147,6 +147,11 @@ pub struct Settings {
     pub alert_power: bool,
     /// Every alert lit along the island's edge in the assistant's glow, as an agent's is (`alert-light`).
     pub alert_light: bool,
+    /// The alert light's colours (`aura::LIGHT_COLORS`).
+    pub alert_light_colors: String,
+    /// An alert stays, its light breathing, until the pointer comes onto the island (K-Isle's, as our first build
+    /// had it): none goes by unseen.
+    pub alert_hold: bool,
     pub alert_bluetooth: bool,
     pub alert_bluetooth_battery: bool,
     /// The playing song's lyrics looked up on LRCLIB (lyrics-online), and on NetEase too when LRCLIB has none
@@ -270,6 +275,8 @@ impl Default for Settings {
             privacy_indicators: true,
             alert_power: true,
             alert_light: true,
+            alert_light_colors: "assistant".into(),
+            alert_hold: true,
             alert_bluetooth: true,
             alert_bluetooth_battery: true,
             lyrics_online: true,

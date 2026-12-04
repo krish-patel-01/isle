@@ -664,24 +664,6 @@ pub fn shortcut_name(modifiers: u32, key: u32) -> Option<String> {
     Some(parts.join("+"))
 }
 
-/// The one speech model Isle for Windows hears with, with nothing to choose: the smallest that writes down more
-/// than English well. On 25 recordings of spoken Indonesian (FLEURS), its language found by itself, tiny got 61%
-/// of the words wrong, base 44% and small 21%.
-pub const SPEECH_MODEL: &str = "small";
-/// Its file as `isle-setup-voice` downloads it: its name, its published SHA-256 and its size
-/// (scripts/setup-voice.sh), from whisper.cpp's own files.
-pub const SPEECH_FILE: (&str, &str, u64) = (
-    "ggml-small-q8_0.bin",
-    "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f",
-    264_464_607,
-);
-
-/// Where whisper.cpp's models and Silero's voice detector are published (WHISPER_URL, VAD_URL), and the
-/// detector's SHA-256.
-pub const WHISPER_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main";
-pub const VAD_URL: &str = "https://huggingface.co/ggml-org/whisper-vad/resolve/main";
-pub const VAD_SHA: &str = "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf";
-
 /// isled's words for what can go wrong in listening (assistant/mod.rs): nothing heard, a muted microphone, no
 /// microphone, speech recognition not set up, its model missing, or failing.
 pub const NOTHING_HEARD: (&str, &str) =
@@ -705,11 +687,6 @@ pub const MODEL_MISSING: (&str, &str) = (
 pub const SPEECH_FAILED: (&str, &str) = (
     "Speech recognition failed",
     "Try again. If it keeps failing, Set up puts it right.",
-);
-/// Speech recognition gave up on a request that took too long (Windows only: isled waits for it).
-pub const TOO_SLOW: (&str, &str) = (
-    "Speech recognition took too long",
-    "Try again, or type instead.",
 );
 
 /// It listens by itself at most this many times in a row, a question back shown this long first
@@ -785,10 +762,6 @@ mod tests {
         // Shift and a letter is typing; a key Isle can't name is none.
         assert_eq!(shortcut_name(4, 0x41), None);
         assert_eq!(shortcut_name(2, 0x1B), None);
-        assert_eq!(
-            isle_core::speech::model_file(SPEECH_MODEL).as_deref(),
-            Some(SPEECH_FILE.0)
-        );
     }
 
     #[test]

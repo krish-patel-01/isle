@@ -34,13 +34,10 @@
 
 [Setup]
 AppId={{{#Id}}
-AppName=Isle
+AppName=K-Isle
 AppVersion={#Version}
-AppVerName=Isle {#Version}
+AppVerName=K-Isle {#Version}
 AppPublisher=zickrian
-AppPublisherURL=https://github.com/zickrian/isle
-AppSupportURL=https://github.com/zickrian/isle/issues
-AppUpdatesURL=https://github.com/zickrian/isle/releases
 AppContact=https://github.com/zickrian/isle/issues
 AppComments=The island at the top of the screen
 AppCopyright=Copyright (C) 2026 zickrian
@@ -73,7 +70,7 @@ WizardSmallImageFile=wizard\small-58.png,wizard\small-77.png,wizard\small-97.png
 WizardImageFile=wizard\large-202.png,wizard\large-269.png,wizard\large-336.png,wizard\large-403.png,wizard\large-430.png,wizard\large-498.png,wizard\large-534.png
 SetupIconFile=isle.ico
 ; Settings → Apps → Installed apps: Isle, its icon, zickrian, the version; its size Setup works out itself.
-UninstallDisplayName=Isle
+UninstallDisplayName=K-Isle
 UninstallDisplayIcon={app}\isle.exe
 ; The GPL asks no one to accept it to use Isle: shown, with no "I accept" to click.
 InfoBeforeFile=..\..\LICENSE
@@ -84,8 +81,8 @@ VersionInfoTextVersion={#Version}
 VersionInfoProductTextVersion={#Version}
 VersionInfoCompany=zickrian
 VersionInfoCopyright=Copyright (C) 2026 zickrian
-VersionInfoDescription=Isle Setup
-VersionInfoProductName=Isle
+VersionInfoDescription=K-Isle Setup
+VersionInfoProductName=K-Isle
 #ifdef Sign
 ; The release's signature (.github/workflows/release.yml): on the uninstaller as on the setup.
 SignTool=isle
@@ -101,7 +98,7 @@ InfoBeforeClickLabel=There is nothing to accept. Click Next to go on.
 ; On by default: Isle is part of the desktop (GNOME's starts with GNOME), and a Windows tray app is expected to be
 ; there after a restart. Asked on the first install only: later, Isle's own "Start with Windows" (its icon's menu,
 ; Settings) is yours, and an update never changes it.
-Name: "startup"; Description: "Start Isle when you sign in to Windows"; Check: IsFirstInstall
+Name: "startup"; Description: "Start K-Isle when you sign in to Windows"; Check: IsFirstInstall
 
 [Files]
 Source: "{#Source}\isle.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -119,11 +116,15 @@ Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignor
 Source: "..\..\gnome-extension\NOTICE-open-bot-avatar.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
+; Speech to text is Parakeet inside isle.exe now: an earlier setup's Whisper helper goes.
+Type: files; Name: "{app}\isle-whisper.exe"
 ; From before Isle on Windows was set in Windows' own type: the licence of a font it no longer carries.
 Type: files; Name: "{app}\Inter-LICENSE.txt"
+; K-Isle's Start menu entry replaces Isle's.
+Type: files; Name: "{userprograms}\Isle.lnk"
 
 [Icons]
-Name: "{userprograms}\Isle"; Filename: "{app}\isle.exe"; Comment: "The island at the top of the screen"
+Name: "{userprograms}\K-Isle"; Filename: "{app}\isle.exe"; Comment: "The island at the top of the screen"
 
 [Registry]
 ; As Isle's own "Start with Windows" sets it.
@@ -134,7 +135,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupA
 [Run]
 ; Installed by hand: offered, on. Installed quietly (Isle's own Update, winget): started again only if an Isle was
 ; running, as it was closed for the install.
-Filename: "{app}\isle.exe"; Description: "Start Isle"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\isle.exe"; Description: "Start K-Isle"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\isle.exe"; Flags: nowait runasoriginaluser; Check: StartsQuietly
 
 [UninstallRun]
