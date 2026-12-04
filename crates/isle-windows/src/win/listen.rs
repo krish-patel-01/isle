@@ -47,6 +47,10 @@ use crate::voice::{self, Phase, Report};
 
 /// What its threads send the island's window: a level (wparam 0), or how listening went (wparam 1).
 pub const MESSAGE: u32 = WM_APP + 21;
+/// How high the endpointer's floors are, as a share of isle-core's: a laptop's microphone with no gain applied
+/// hears speech at 0.005 to 0.01 RMS, under the usual floors.
+const QUIET_MIC: f32 = 0.35;
+
 /// Its timers: "Getting ready…" if not recording yet, listening again after a question back.
 pub const TIMERS: [usize; 2] = [44, 45];
 const WAIT_TIMER: usize = 44;
@@ -331,7 +335,8 @@ fn record(
             return Recorded::NoMic;
         }
         let chunk = (RATE * CHUNK_MS / 1000) as usize;
-        let mut endpointer = Endpointer::new();
+        // Windows hands the microphone over as it hears it, with no gain: a laptop's hears speech quietly.
+        let mut endpointer = Endpointer::quiet_mic(QUIET_MIC);
         let mut audio: Vec<i16> = Vec::with_capacity(RATE as usize * 8);
         let mut pending: Vec<i16> = Vec::with_capacity(chunk * 2);
         let mut loudest = 0f32;
