@@ -183,6 +183,8 @@ pub enum Key {
     VoiceProvider,
     /// The model of the AI picked (Claude's when Automatic).
     VoiceModel,
+    /// How hard Claude thinks (`voice-claude-effort`).
+    VoiceEffort,
     VoiceLanguage,
     KeepChat,
     UseSelection,
@@ -349,6 +351,15 @@ const KEEP: [(&str, &str); 3] = [
     ("idle-2h", "2 hours without a word"),
     ("idle-30m", "30 minutes without a word"),
 ];
+/// Claude's efforts, as `--effort` takes them, and as Settings names them.
+const EFFORTS: [(&str, &str); 5] = [
+    ("low", "Low (quickest)"),
+    ("medium", "Medium"),
+    ("high", "High"),
+    ("xhigh", "Extra high"),
+    ("max", "Max"),
+];
+const EFFORT_NAMES: [&str; 5] = ["Low (quickest)", "Medium", "High", "Extra high", "Max"];
 const KEEP_NAMES: [&str; 3] = [
     "Until midnight",
     "2 hours without a word",
@@ -617,6 +628,12 @@ fn assistant(settings: &Settings) -> Vec<Group> {
                     title: "Model",
                     subtitle: model_about,
                     control: Control::Choice(model_names),
+                },
+                Row {
+                    key: Key::VoiceEffort,
+                    title: "Effort",
+                    subtitle: "How hard Claude thinks: higher is more careful, slower, and uses more of your plan",
+                    control: Control::Choice(&EFFORT_NAMES),
                 },
                 Row {
                     key: Key::VoiceLanguage,
@@ -1648,6 +1665,7 @@ pub fn value(key: Key, settings: &Settings, starts_with_windows: bool) -> Value 
         }
         Key::VoiceLanguage => Value::Chosen(place(&LANGUAGES, &settings.voice_language)),
         Key::KeepChat => Value::Chosen(place(&KEEP, &settings.voice_keep_chat)),
+        Key::VoiceEffort => Value::Chosen(place(&EFFORTS, &settings.voice_claude_effort)),
         Key::UseSelection => Value::On(settings.voice_use_selection),
         Key::ReadNotifications => Value::On(settings.voice_read_notifications),
         Key::BotShape => Value::Chosen(
@@ -1800,6 +1818,9 @@ pub fn set(settings: &Settings, key: Key, value: Value) -> Settings {
         }
         (Key::VoiceLanguage, Value::Chosen(i)) => {
             next.voice_language = LANGUAGES[i.min(LANGUAGES.len() - 1)].0.into()
+        }
+        (Key::VoiceEffort, Value::Chosen(i)) => {
+            next.voice_claude_effort = EFFORTS[i.min(EFFORTS.len() - 1)].0.into()
         }
         (Key::KeepChat, Value::Chosen(i)) => {
             next.voice_keep_chat = KEEP[i.min(KEEP.len() - 1)].0.into()

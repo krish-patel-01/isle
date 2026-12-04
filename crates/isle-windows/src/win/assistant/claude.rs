@@ -22,13 +22,22 @@ const MAX_LINE: usize = 8 * 1024 * 1024;
 pub struct Claude {
     process: Process,
     model: String,
+    effort: String,
 }
 
 impl Claude {
     /// Starts Claude Code for `request`.
     pub fn start(request: &Request, child: &Arc<Mutex<Option<Child>>>) -> Result<Self, String> {
         let mut command = engine::command(&request.launch, &request.workspace);
-        command.args(shared::arguments(&request.instructions));
+        let mut arguments = shared::arguments(&request.instructions);
+        // Settings' Effort in place of isle-assistant's, for Claude alone.
+        if !request.effort.is_empty()
+            && let Some(at) = arguments.iter().position(|a| a == "--effort")
+            && let Some(value) = arguments.get_mut(at + 1)
+        {
+            *value = request.effort.clone();
+        }
+        command.args(arguments);
         if let Some(sign_in) = &request.sign_in {
             command.arg("--settings").arg(sign_in);
         }
@@ -41,6 +50,7 @@ impl Claude {
         Ok(Self {
             process: Process::spawn(&mut command, "claude", child)?,
             model: request.model.clone(),
+            effort: request.effort.clone(),
         })
     }
 }
@@ -109,5 +119,9 @@ impl Engine for Claude {
 
     fn model(&self) -> &str {
         &self.model
+    }
+
+    fn effort(&self) -> &str {
+        &self.effort
     }
 }

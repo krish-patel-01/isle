@@ -207,6 +207,8 @@ pub struct Settings {
     pub voice_shortcut: String,
     pub voice_provider: String,
     pub voice_claude_model: String,
+    /// How hard Claude thinks before it answers (`--effort`): low, medium, high, xhigh or max.
+    pub voice_claude_effort: String,
     pub voice_codex_model: String,
     pub voice_grok_model: String,
     pub voice_opencode_model: String,
@@ -293,6 +295,7 @@ impl Default for Settings {
             voice_shortcut: VOICE_SHORTCUT.into(),
             voice_provider: "auto".into(),
             voice_claude_model: "sonnet".into(),
+            voice_claude_effort: isle_assistant::provider::EFFORT.into(),
             voice_codex_model: String::new(),
             voice_grok_model: String::new(),
             voice_opencode_model: String::new(),

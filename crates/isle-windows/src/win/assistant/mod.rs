@@ -101,6 +101,8 @@ pub(super) struct Request {
     pub provider: Provider,
     pub launch: ai::Launch,
     pub model: String,
+    /// How hard Claude thinks (Settings' Effort); the other AIs think at isle-assistant's EFFORT.
+    pub effort: String,
     pub resume: Option<String>,
     /// Isle's job, put together by the worker when the AI starts or takes it with the first request.
     pub instructions: String,
@@ -383,7 +385,11 @@ fn work(
         // Another AI or another model since: started again with it.
         if running
             .as_ref()
-            .is_some_and(|e| e.provider() != request.provider || e.model() != request.model)
+            .is_some_and(|e| {
+                e.provider() != request.provider
+                    || e.model() != request.model
+                    || (request.provider == Provider::Claude && e.effort() != request.effort)
+            })
         {
             running = None;
         }
@@ -991,6 +997,7 @@ impl App {
             provider,
             launch,
             model,
+            effort: self.settings.voice_claude_effort.clone(),
             resume,
             instructions: String::new(),
             prompt: String::new(),

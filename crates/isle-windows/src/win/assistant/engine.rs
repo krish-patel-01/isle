@@ -40,6 +40,10 @@ pub trait Engine {
     /// Who it is and the model it was started with: another of either starts anew.
     fn provider(&self) -> Provider;
     fn model(&self) -> &str;
+    /// The effort it was started with, where Settings chooses it (Claude's); another starts anew.
+    fn effort(&self) -> &str {
+        ""
+    }
 }
 
 /// Starts the AI `request` is for.
