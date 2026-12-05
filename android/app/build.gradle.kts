@@ -17,7 +17,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Shrunk: less code to load and hold in memory, a smaller download.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             // Signed with the debug key so it installs from the APK as it is; a store build signs its own.
             signingConfig = signingConfigs.getByName("debug")
         }

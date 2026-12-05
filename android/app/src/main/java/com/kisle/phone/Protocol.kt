@@ -8,6 +8,8 @@ import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.nio.ByteBuffer
 import javax.crypto.Cipher
 import javax.crypto.Mac
@@ -31,6 +33,8 @@ object Protocol {
     const val PIECE: Byte = 1
     const val MAX_TEXT = 256 * 1024
     const val MAX_FILE = 4_000_000_000L
+    /** The most a frame may be before the laptop has shown it knows the secret: a stranger gets no megabyte held. */
+    const val MAX_GREETING = 1024
 
     private val TO_PHONE = "laptop to phone".toByteArray()
     private val TO_LAPTOP = "phone to laptop".toByteArray()
@@ -62,9 +66,9 @@ object Protocol {
         out.flush()
     }
 
-    fun readFrame(input: DataInputStream): ByteArray {
+    fun readFrame(input: DataInputStream, most: Int = MAX_FRAME + TAG + 5): ByteArray {
         val length = input.readInt()
-        if (length < 0 || length > MAX_FRAME + TAG + 5) throw IOException("frame too big")
+        if (length < 0 || length > most) throw IOException("frame too big")
         val bytes = ByteArray(length)
         input.readFully(bytes)
         return bytes
@@ -90,6 +94,36 @@ object Protocol {
         val secret = unb64(code.substring(at + MAGIC.length + 2).trim())
         return secret?.takeIf { it.size == 32 }
     }
+
+    /**
+     * Whether [address] is on a network of the house (a home or office Wi-Fi, this phone's hotspot) as the laptop's
+     * is (its share::is_private): never the mobile network's, where anyone on the internet might be.
+     */
+    fun isLocal(address: InetAddress?): Boolean {
+        if (address !is Inet4Address) return false
+        val b = address.address
+        val first = b[0].toInt() and 0xff
+        val second = b[1].toInt() and 0xff
+        val shared = first == 100 && second in 64..127
+        return address.isSiteLocalAddress || address.isLinkLocalAddress || shared
+    }
+
+    /** A name the laptop gave a file, made safe to save: no folders, no hidden or control characters, not too long. */
+    fun safeName(raw: String): String {
+        var name = raw.substringAfterLast('/').substringAfterLast('\\')
+            .filter { !it.isISOControl() && it !in "<>:\"|?*" }
+            .trim().trimStart('.').trim()
+        if (name.length > 120) {
+            val dot = name.lastIndexOf('.')
+            val ext = if (dot > 0 && name.length - dot <= 12) name.substring(dot) else ""
+            name = name.take(120 - ext.length) + ext
+        }
+        return name.ifBlank { "file" }
+    }
+
+    /** A name the other side gave itself, to show. */
+    fun safeLabel(raw: String, otherwise: String): String =
+        raw.filter { !it.isISOControl() }.trim().take(64).ifBlank { otherwise }
 
     fun isLink(text: String): Boolean {
         val t = text.trim()

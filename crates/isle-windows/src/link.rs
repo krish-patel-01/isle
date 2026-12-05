@@ -146,10 +146,19 @@ pub fn write_frame(to: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub fn read_frame(from: &mut impl Read) -> io::Result<Vec<u8>> {
+    read_frame_up_to(from, MAX_FRAME + TAG + 5)
+}
+
+/// The most a frame may be before either side has shown it knows the secret: a greeting, never a file's piece, so
+/// a stranger on the network can't have a megabyte held for it.
+pub const MAX_GREETING: usize = 1024;
+
+/// A frame no bigger than `most` bytes.
+pub fn read_frame_up_to(from: &mut impl Read, most: usize) -> io::Result<Vec<u8>> {
     let mut length = [0u8; 4];
     from.read_exact(&mut length)?;
     let length = u32::from_be_bytes(length) as usize;
-    if length > MAX_FRAME + TAG + 5 {
+    if length > most {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too big"));
     }
     let mut bytes = vec![0u8; length];
@@ -265,6 +274,9 @@ mod tests {
         assert!(read_frame(&mut from).is_err());
         let too_big = ((MAX_FRAME + 100) as u32).to_be_bytes();
         assert!(read_frame(&mut &too_big[..]).is_err());
+        let mut greeting = Vec::new();
+        write_frame(&mut greeting, &[b'x'; MAX_GREETING + 1]).unwrap();
+        assert!(read_frame_up_to(&mut &greeting[..], MAX_GREETING).is_err());
     }
 
     #[test]

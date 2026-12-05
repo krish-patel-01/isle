@@ -45,7 +45,9 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.security.SecureRandom
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** What a connection's writer sends next. */
@@ -73,7 +75,10 @@ class LinkService : Service() {
 
         private const val STATUS_ID = 1
         private const val PAIRING_MS = 10 * 60 * 1000L
-        private const val PING_MS = 20_000L
+        // Each ping wakes the Wi-Fi: no oftener than the laptop's (30 s, gone after 65 s unheard).
+        private const val PING_MS = 30_000L
+        /** Laptops being greeted at once, at most: a flood of strangers gets no more threads than this. */
+        private const val GREETING_AT_ONCE = 4
         private const val SILENT_MS = 65_000
 
         @Volatile var status = Status.Idle
@@ -103,6 +108,7 @@ class LinkService : Service() {
     @Volatile private var session: Session? = null
     @Volatile private var battery: Pair<Int, Boolean>? = null
     private val notes = AtomicInteger(100)
+    private val greeting = Semaphore(GREETING_AT_ONCE)
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -139,8 +145,8 @@ class LinkService : Service() {
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         multicast = getSystemService(WifiManager::class.java)?.createMulticastLock("k-isle")?.apply {
             setReferenceCounted(false)
-            acquire()
         }
+        hearProbes(true)
         listen()
     }
 
@@ -179,7 +185,20 @@ class LinkService : Service() {
         return START_STICKY
     }
 
-    private fun pairingNow() = pairing != null && System.currentTimeMillis() < pairingUntil
+    private fun pairingNow(): Boolean {
+        if (pairing != null && System.currentTimeMillis() >= pairingUntil) pairing = null
+        return pairing != null
+    }
+
+    /**
+     * The laptop's probes heard (Wi-Fi lets them through only while asked to, which keeps the phone awake for every
+     * packet on the network): only while it is looking for the phone, never once connected.
+     */
+    private fun hearProbes(on: Boolean) {
+        val lock = multicast ?: return
+        if (on && !lock.isHeld) lock.acquire()
+        if (!on && lock.isHeld) lock.release()
+    }
 
     private fun forget() {
         Store.forget(this)
@@ -220,6 +239,7 @@ class LinkService : Service() {
 
     private fun setStatus(now: Status) {
         status = now
+        hearProbes(now != Status.Connected)
         main.post {
             goForeground()
             tell()
@@ -248,6 +268,7 @@ class LinkService : Service() {
                 while (!socket.isClosed) {
                     val packet = DatagramPacket(buffer, buffer.size)
                     socket.receive(packet)
+                    if (!Protocol.isLocal(packet.address)) continue
                     val probe = runCatching { JSONObject(String(packet.data, 0, packet.length)) }.getOrNull()
                         ?: continue
                     if (probe.optString("k") != Protocol.MAGIC) continue
@@ -270,7 +291,15 @@ class LinkService : Service() {
                 server = socket
                 while (!socket.isClosed) {
                     val client = socket.accept()
-                    Thread({ greet(client) }, "k-isle-greet").start()
+                    if (!Protocol.isLocal(client.inetAddress) || !greeting.tryAcquire()) {
+                        runCatching { client.close() }
+                        continue
+                    }
+                    val greeted = AtomicBoolean(false)
+                    val done = { if (greeted.compareAndSet(false, true)) greeting.release() }
+                    Thread({
+                        try { greet(client, done) } finally { done() }
+                    }, "k-isle-greet").start()
                 }
             } catch (e: Exception) {
             }
@@ -282,13 +311,13 @@ class LinkService : Service() {
             ?: Build.MODEL
 
     /** The laptop's greeting answered: by the paired laptop's secret, or the pairing code's. */
-    private fun greet(socket: Socket) {
+    private fun greet(socket: Socket, greeted: () -> Unit) {
         try {
             socket.soTimeout = 5000
             socket.tcpNoDelay = true
             val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
             val output = BufferedOutputStream(socket.getOutputStream())
-            val hello = JSONObject(String(Protocol.readFrame(input)))
+            val hello = JSONObject(String(Protocol.readFrame(input, Protocol.MAX_GREETING)))
             if (hello.optString("k") != Protocol.MAGIC || hello.optInt("v") != Protocol.VERSION) {
                 socket.close(); return
             }
@@ -309,15 +338,15 @@ class LinkService : Service() {
             val ours = ByteArray(16).also(random::nextBytes)
             Protocol.writeFrame(output, JSONObject().put("n", Protocol.b64(ours)).toString().toByteArray())
             val (send, receive) = Protocol.keys(secret, theirs, ours)
-            val hi = receive.open(Protocol.readFrame(input))?.let { JSONObject(String(it)) }
+            val hi = receive.open(Protocol.readFrame(input, Protocol.MAX_GREETING))?.let { JSONObject(String(it)) }
             if (hi?.optString("t") != "hi") {
                 Log.w("k-isle", "the laptop's greeting didn't open: another secret")
                 socket.close(); return
             }
-            val name = hi.optString("name").ifBlank { "Laptop" }
+            val name = Protocol.safeLabel(hi.optString("name"), "Laptop")
             Protocol.writeFrame(output, send.seal(Protocol.message("hi", "name" to deviceName())))
             if (byPairing) {
-                val paired = receive.open(Protocol.readFrame(input))?.let { JSONObject(String(it)) }
+                val paired = receive.open(Protocol.readFrame(input, Protocol.MAX_GREETING))?.let { JSONObject(String(it)) }
                 val newId = paired?.optString("id")
                 val newSecret = paired?.optString("secret")?.let(Protocol::unb64)
                 if (paired?.optString("t") != "paired" || newId.isNullOrEmpty() || newSecret?.size != 32) {
@@ -329,6 +358,7 @@ class LinkService : Service() {
                 Store.rename(this, name)
             }
             socket.soTimeout = SILENT_MS
+            greeted()
             session?.close()
             val started = Session(socket, input, output, send, receive)
             session = started
@@ -542,8 +572,7 @@ class LinkService : Service() {
                             continue
                         }
                         comingId = message.optInt("id")
-                        comingName = message.optString("name").substringAfterLast('/').substringAfterLast('\\')
-                            .ifBlank { "file" }
+                        comingName = Protocol.safeName(message.optString("name"))
                         comingSize = size
                         comingCame = 0
                         comingFile = File.createTempFile("coming", null, cacheDir)

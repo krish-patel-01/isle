@@ -21,9 +21,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use crate::link::{
-    Answer, CHUNK, Found, Frame, Hello, MAGIC, MAX_FILE, MAX_TEXT, Message, PAIR, PORT, Probe,
-    TO_LAPTOP, TO_PHONE, VERSION, base64url, from_base64url, key_input, piece, read_frame,
-    write_frame,
+    Answer, CHUNK, Found, Frame, Hello, MAGIC, MAX_FILE, MAX_GREETING, MAX_TEXT, Message, PAIR, PORT,
+    Probe, TO_LAPTOP, TO_PHONE, VERSION, base64url, from_base64url, key_input, piece, read_frame,
+    read_frame_up_to, write_frame,
 };
 use crypto::{Way, hmac};
 
@@ -31,8 +31,9 @@ use crypto::{Way, hmac};
 const CONNECT: Duration = Duration::from_millis(900);
 const HANDSHAKE: Duration = Duration::from_secs(4);
 const PROBE: Duration = Duration::from_millis(1200);
-/// Said this often while nothing else is; the phone gone after this long unheard.
-const PING: Duration = Duration::from_secs(20);
+/// Said this often while nothing else is (each wakes the phone's Wi-Fi: no oftener than needed); the phone gone
+/// after this long unheard, two pings missed.
+const PING: Duration = Duration::from_secs(30);
 const SILENT: Duration = Duration::from_secs(65);
 /// Looked for again this often while pairing, and while paired but not found (growing to the last).
 const PAIRING_RETRY: Duration = Duration::from_secs(2);
@@ -94,7 +95,10 @@ impl Link {
         let back = out.clone();
         let _ = std::thread::Builder::new()
             .name("isle-link".into())
-            .spawn(move || run(&from_island, &back, &tell, &incoming));
+            .spawn(move || {
+                efficient();
+                run(&from_island, &back, &tell, &incoming);
+            });
         // Another network (the phone's hotspot joined): looked for at once, not at the next try.
         let looking = Mutex::new(out.clone());
         let network = NetworkInformation::NetworkStatusChanged(
@@ -119,6 +123,29 @@ impl Link {
 
     pub fn take(&self) -> Vec<Event> {
         std::mem::take(&mut *self.events.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// This thread run as Windows' efficiency mode (EcoQoS) has it: the link mostly waits, and the network, not the
+/// processor, sets how fast a file goes, so an efficient core at a low clock serves it and the fast ones stay asleep.
+fn efficient() {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadInformation, THREAD_POWER_THROTTLING_CURRENT_VERSION,
+        THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
+        ThreadPowerThrottling,
+    };
+    let state = THREAD_POWER_THROTTLING_STATE {
+        Version: THREAD_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+    };
+    unsafe {
+        let _ = SetThreadInformation(
+            GetCurrentThread(),
+            ThreadPowerThrottling,
+            (&raw const state).cast(),
+            size_of::<THREAD_POWER_THROTTLING_STATE>() as u32,
+        );
     }
 }
 
@@ -412,7 +439,8 @@ fn connect(address: IpAddr, id: &str, secret: &[u8; 32], pairing: Option<()>) ->
         n: base64url(&ours),
     };
     write_frame(&mut stream, &serde_json::to_vec(&hello).ok()?).ok()?;
-    let answer: Answer = serde_json::from_slice(&read_frame(&mut stream).ok()?).ok()?;
+    let answer: Answer =
+        serde_json::from_slice(&read_frame_up_to(&mut stream, MAX_GREETING).ok()?).ok()?;
     let theirs = from_base64url(&answer.n).filter(|bytes| bytes.len() == 16)?;
     let base = hmac(secret, &key_input(&ours, &theirs));
     let mut send = Way::new(&hmac(&base, TO_PHONE))?;
@@ -421,10 +449,12 @@ fn connect(address: IpAddr, id: &str, secret: &[u8; 32], pairing: Option<()>) ->
         name: computer_name(),
     };
     write_frame(&mut stream, &send.seal(&hi.to_bytes())?).ok()?;
-    let sealed = read_frame(&mut stream).ok()?;
+    let sealed = read_frame_up_to(&mut stream, MAX_GREETING).ok()?;
     let Some(Frame::Message(Message::Hi { name })) = Frame::parse(&receive.open(&sealed)?) else {
         return None;
     };
+    // A name to show, not a page of text.
+    let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
     let paired = match pairing {
         Some(()) => {
             let id = base64url(&crate::share::session::random::<16>());
@@ -515,6 +545,7 @@ fn keep(
         let spawned = std::thread::Builder::new()
             .name("isle-link-read".into())
             .spawn(move || {
+                efficient();
                 read(reading, receive, &back, &tell, &heard, started, &incoming);
                 let _ = back.send(Out::Closed);
             });
@@ -562,6 +593,11 @@ fn keep(
         last_sent = Instant::now();
     };
     let _ = writing.shutdown(Shutdown::Both);
+    // Files still waiting for the phone's word won't hear it on this connection.
+    PENDING_SENDS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
     // The reader's Closed may still come: it is let be by the next wait.
     gone
 }

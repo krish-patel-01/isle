@@ -160,6 +160,9 @@ const SAVE_RETRY_MS: u32 = 2000;
 /// The island at rest this long: what drawing keeps for itself given back (`Graphics::trim`).
 const TRIM_TIMER: usize = 93;
 const TRIM_MS: u32 = 10_000;
+/// At rest a minute on: the memory Isle isn't touching given back to Windows too (`rest_memory`).
+const REST_TIMER: usize = 97;
+const REST_MS: u32 = 50_000;
 /// The pointer on the closed island this long opens it (Settings' hover delay), wherever on it the pointer moves
 /// meanwhile, as GNOME's does (controller.js's hover wait). Windows' own hover (TME_HOVER) waits for the pointer to
 /// rest within a few pixels, which a moving hand or a touchpad seldom does.
@@ -839,6 +842,28 @@ fn run_loop() {
     }
 }
 
+/// Isle at rest a while: the heap's free blocks given back, and every page Isle holds let go of, to come back from
+/// Windows' standby list (no disk) the moment it is touched again. What Task Manager counts is then only what Isle
+/// uses, not what it once used.
+fn rest_memory() {
+    use windows::Win32::System::Memory::{
+        GetProcessHeap, HEAP_NONE, HeapCompact, SETPROCESSWORKINGSETSIZEEX_FLAGS,
+        SetProcessWorkingSetSizeEx,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    unsafe {
+        if let Ok(heap) = GetProcessHeap() {
+            HeapCompact(heap, HEAP_NONE);
+        }
+        let _ = SetProcessWorkingSetSizeEx(
+            GetCurrentProcess(),
+            usize::MAX,
+            usize::MAX,
+            SETPROCESSWORKINGSETSIZEEX_FLAGS(0),
+        );
+    }
+}
+
 /// Runs `run`, which runs a loop of messages of its own (a menu, a question, a drag), with the app free: the frame
 /// loop waits for it, so the island's frames come on a timer meanwhile.
 fn nested<T>(run: impl FnOnce() -> T) -> T {
@@ -1406,6 +1431,18 @@ impl App {
                 }
                 if !self.island.moving() && !self.island.animating() {
                     self.graphics.trim();
+                    unsafe {
+                        SetTimer(Some(self.island.hwnd), REST_TIMER, REST_MS, None);
+                    }
+                }
+                done
+            }
+            WM_TIMER if wparam.0 == REST_TIMER => {
+                unsafe {
+                    let _ = KillTimer(Some(self.island.hwnd), REST_TIMER);
+                }
+                if !self.island.moving() && !self.island.animating() && !self.copies_moving() {
+                    rest_memory();
                 }
                 done
             }

@@ -19,6 +19,10 @@ object Store {
     private const val PREFS = "link"
     private const val ALIAS = "k-isle-link"
 
+    // The laptop as last read: opening the secret is a trip to the Keystore, and the service asks often.
+    @Volatile private var cached: Laptop? = null
+    @Volatile private var loaded = false
+
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private fun key(): SecretKey {
@@ -36,6 +40,17 @@ object Store {
     }
 
     fun laptop(context: Context): Laptop? {
+        if (loaded) return cached
+        synchronized(this) {
+            if (!loaded) {
+                cached = read(context)
+                loaded = true
+            }
+            return cached
+        }
+    }
+
+    private fun read(context: Context): Laptop? {
         val prefs = prefs(context)
         val id = prefs.getString("id", null) ?: return null
         val sealed = prefs.getString("secret", null)?.let(Protocol::unb64) ?: return null
@@ -58,13 +73,22 @@ object Store {
             .putString("name", laptop.name)
             .putString("secret", Protocol.b64(sealed))
             .apply()
+        synchronized(this) {
+            cached = laptop
+            loaded = true
+        }
     }
 
     fun rename(context: Context, name: String) {
         prefs(context).edit().putString("name", name).apply()
+        synchronized(this) { cached = cached?.copy(name = name) }
     }
 
     fun forget(context: Context) {
         prefs(context).edit().clear().apply()
+        synchronized(this) {
+            cached = null
+            loaded = true
+        }
     }
 }
