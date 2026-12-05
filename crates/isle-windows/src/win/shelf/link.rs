@@ -84,6 +84,11 @@ impl PhoneLink {
         self.paired.as_ref().map(|paired| paired.name.as_str())
     }
 
+    /// The phone's name while it is connected.
+    pub fn connected_name(&self) -> Option<&str> {
+        self.connected.as_deref()
+    }
+
     fn phone(&self) -> Option<Phone> {
         let paired = self.paired.as_ref()?;
         Some(Phone {
@@ -253,7 +258,7 @@ impl App {
                 Some(phone) => format!("{phone} isn\u{2019}t in reach"),
                 None => "No phone paired".into(),
             };
-            self.post(Alert {
+            self.shelf_tell(Alert {
                 key: "link",
                 lead: Lead::Icon("isle-warning-symbolic"),
                 title,
@@ -271,7 +276,7 @@ impl App {
                 link.ask(Out::File(file));
             }
         }
-        self.post(Alert {
+        self.shelf_tell(Alert {
             key: "link-sending",
             motion: Some(crate::motion::IconMotion::Bounce),
             lead: Lead::Icon("isle-send-symbolic"),

@@ -15,7 +15,7 @@ mod phone;
 pub use self::clips::{ClipAsk, Need, REMOVE as CLIP_REMOVE};
 pub use self::phone::{PhoneAsk, PhoneRow, Sharing};
 
-use std::cell::{RefCell, RefMut};
+use std::cell::{Cell, RefCell, RefMut};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_DASH_STYLE_CUSTOM,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_DASH_STYLE_CUSTOM,
     D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
     D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES1, ID2D1Bitmap1, ID2D1DeviceContext5,
     ID2D1Factory1, ID2D1RenderTarget,
@@ -99,6 +99,11 @@ const ZONE_REFUSED: [f64; 4] = [1.0, 0.36, 0.36, 0.6];
 /// The empty shelf: a 24 px icon 4 px over its words, each 4 apart (`.isle-empty`, `.isle-empty-icon`).
 const EMPTY_ICON: f64 = 24.0;
 const EMPTY_SPACING: f64 = 4.0;
+/// While files are dragged in and the paired phone is in reach: a place for them beside the drop zone, this wide
+/// and this far from it, its icon this big.
+const PHONE_DROP_WIDTH: f64 = 132.0;
+const PHONE_DROP_SPACING: f64 = 8.0;
+const PHONE_DROP_ICON: f64 = 26.0;
 
 /// The Shelf's tabs, in their order (TABS).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,6 +243,11 @@ pub struct ShelfPage {
     dropping: bool,
     over: bool,
     dragged: Option<Vec<String>>,
+    /// The paired phone's name while it is in reach: dragged files can be let go on it, beside the drop zone.
+    send_to: Option<String>,
+    /// The dragged files are over the phone's place, and where it was last drawn.
+    over_phone: bool,
+    phone_drop: Cell<Option<Rect>>,
     light: RefCell<DropLight>,
     clock: Instant,
     landed_at: Option<Instant>,
@@ -266,6 +276,9 @@ impl Default for ShelfPage {
             dropping: false,
             over: false,
             dragged: None,
+            send_to: None,
+            over_phone: false,
+            phone_drop: Cell::new(None),
             light: RefCell::default(),
             clock: Instant::now(),
             landed_at: None,
@@ -477,6 +490,7 @@ impl ShelfPage {
         self.dropping = dropping;
         if !dropping {
             self.over = false;
+            self.over_phone = false;
             self.dragged = None;
             let (mut light, now) = self.light();
             light.set_file_colors(&[]);
@@ -514,6 +528,30 @@ impl ShelfPage {
     /// The drag's files, as read.
     pub fn dragged(&self) -> Option<&[String]> {
         self.dragged.as_deref()
+    }
+
+    /// The paired phone in reach, by its name, or none: dragged files may be let go on it.
+    pub fn set_send_to(&mut self, phone: Option<String>) {
+        self.send_to = phone;
+        if self.send_to.is_none() {
+            self.over_phone = false;
+        }
+    }
+
+    /// Where dragged files go to the phone, as last drawn (none unless files are on their way and it is in reach).
+    pub fn phone_drop(&self) -> Option<Rect> {
+        self.phone_drop
+            .get()
+            .filter(|_| self.dropping && self.send_to.is_some() && self.tab == Tab::Files)
+    }
+
+    /// The dragged files are over the phone's place, where they are sent, or not.
+    pub fn set_over_phone(&mut self, over: bool) {
+        self.over_phone = over && self.dropping && self.send_to.is_some();
+    }
+
+    pub fn over_phone(&self) -> bool {
+        self.over_phone
     }
 
     /// A file landed: the outline flashes white and fades.
@@ -831,13 +869,105 @@ impl ShelfPage {
         }
     }
 
-    /// The Files tab: the drop zone behind, then a tile per file, or the empty shelf's words.
+    /// The Files tab: the drop zone behind, then a tile per file, or the empty shelf's words; while files are
+    /// dragged in and the phone is in reach, the phone's place at the right.
     fn draw_files(&self, cx: &Cx, view: Rect) {
+        let view = match self.send_to.as_deref().filter(|_| self.dropping) {
+            Some(name) => {
+                let width = cx.px(PHONE_DROP_WIDTH).min(view.w / 2.0);
+                let place = Rect::new(view.right() - width, view.y, width, view.h);
+                self.phone_drop.set(Some(place));
+                self.draw_phone_drop(cx, place, name);
+                Rect::new(
+                    view.x,
+                    view.y,
+                    (view.w - width - cx.px(PHONE_DROP_SPACING)).max(0.0),
+                    view.h,
+                )
+            }
+            None => {
+                self.phone_drop.set(None);
+                view
+            }
+        };
         self.draw_zone(cx, view);
         if self.items.is_empty() {
             self.draw_empty(cx, view);
             return;
         }
+        // Tiles past the zone's end (the phone's place beside it) are cut off there.
+        unsafe {
+            cx.context.PushAxisAlignedClip(
+                &D2D_RECT_F {
+                    left: view.x as f32,
+                    top: view.y as f32,
+                    right: view.right() as f32,
+                    bottom: view.bottom() as f32,
+                },
+                D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            );
+        }
+        self.draw_tiles(cx, view);
+        unsafe {
+            cx.context.PopAxisAlignedClip();
+        }
+    }
+
+    /// Where dragged files go to the phone: a dashed place like the drop zone, the phone's icon and name in it, lit
+    /// while the files are over it.
+    fn draw_phone_drop(&self, cx: &Cx, place: Rect, name: &str) {
+        let lit = self.over_phone;
+        let (line, fill) = if lit { ZONE_OVER } else { ZONE_NEAR };
+        let inset = 0.5 * cx.scale;
+        let radius = (cx.px(ZONE_RADIUS).min(place.w / 2.0).min(place.h / 2.0) - inset).max(0.0);
+        let rounded = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: (place.x + inset) as f32,
+                top: (place.y + inset) as f32,
+                right: (place.right() - inset) as f32,
+                bottom: (place.bottom() - inset) as f32,
+            },
+            radiusX: radius as f32,
+            radiusY: radius as f32,
+        };
+        unsafe {
+            if let Ok(brush) = paint::solid(cx.context, cx.white(if lit { 0.14 } else { fill })) {
+                cx.context.FillRoundedRectangle(&rounded, &brush);
+            }
+        }
+        let _ = dashed(cx, &rounded, cx.white(line));
+        let icon = cx.px(PHONE_DROP_ICON);
+        let spacing = cx.px(EMPTY_SPACING);
+        let words = if lit { "Let go to send" } else { "Send to phone" };
+        let title = cx.fitted(name, Style::Small, place.w - cx.px(16.0));
+        let hint = cx.fitted(words, Style::SmallQuiet, place.w - cx.px(16.0));
+        let height = icon
+            + spacing * 2.0
+            + title.as_ref().map_or(0.0, |t| t.height)
+            + spacing
+            + hint.as_ref().map_or(0.0, |t| t.height);
+        let (middle_x, middle_y) = place.middle();
+        let mut y = middle_y - height / 2.0;
+        cx.icon(
+            "isle-smartphone-symbolic",
+            middle_x - icon / 2.0,
+            y,
+            icon,
+            if lit { 1.0 } else { 0.75 },
+        );
+        y += icon + spacing * 2.0;
+        if let Some(title) = title {
+            let _ = title.draw(cx.context, middle_x - title.width / 2.0, y, cx.white(1.0));
+            y += title.height + spacing;
+        }
+        if let Some(hint) = hint {
+            let ink = cx.white(if lit { 0.9 } else if cx.glass { 0.67 } else { 0.5 });
+            let _ = hint.draw(cx.context, middle_x - hint.width / 2.0, y, ink);
+        }
+    }
+
+    /// A tile per file, from the left of `view`.
+    fn draw_tiles(&self, cx: &Cx, view: Rect) {
         let name_size = 12.0;
         let lines = NAME_LINES * name_size;
         let tile_height = 2.0 * TILE_PADDING + FRAME_HEIGHT + BOX_SPACING + lines;

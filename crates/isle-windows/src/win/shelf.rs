@@ -735,20 +735,48 @@ impl App {
             self.shelf_preview(uri);
         }
         self.island.shelf.set_dragged(uris);
+        let phone = self.shelf.link.connected_name().map(str::to_owned);
+        self.island.shelf.set_send_to(phone);
         self.shelf_drag_colors();
         self.shelf_drag_over(at)
     }
 
-    /// The drag moves over the island: over it once it is open, where a drop lands; whether it may.
-    pub(super) fn shelf_drag_over(&mut self, _at: (i32, i32)) -> DROPEFFECT {
+    /// The drag moves over the island: over it once it is open, where a drop lands, or over the phone's place
+    /// beside it, where files are sent; whether it may.
+    pub(super) fn shelf_drag_over(&mut self, at: (i32, i32)) -> DROPEFFECT {
         if !self.island.shelf.dropping() {
             return DROPEFFECT_NONE;
         }
-        let over = self.island.state == State::Open;
-        let before = (self.island.shelf.refusal(), self.island.shelf.over());
+        let open = self.island.state == State::Open;
+        let on_phone = open && {
+            let mut point = POINT { x: at.0, y: at.1 };
+            unsafe {
+                let _ = ScreenToClient(self.island.hwnd, &mut point);
+            }
+            self.island
+                .shelf
+                .phone_drop()
+                .is_some_and(|place| place.contains(f64::from(point.x), f64::from(point.y)))
+        };
+        let over = open && !on_phone;
+        let before = (
+            self.island.shelf.refusal(),
+            self.island.shelf.over(),
+            self.island.shelf.over_phone(),
+        );
         self.island.shelf.set_over(over);
-        if before != (self.island.shelf.refusal(), self.island.shelf.over()) {
+        self.island.shelf.set_over_phone(on_phone);
+        if before
+            != (
+                self.island.shelf.refusal(),
+                self.island.shelf.over(),
+                self.island.shelf.over_phone(),
+            )
+        {
             self.shelf_redraw();
+        }
+        if self.island.shelf.over_phone() {
+            return DROPEFFECT_COPY;
         }
         if over && self.island.shelf.refusal().is_none() {
             DROPEFFECT_COPY
@@ -763,6 +791,7 @@ impl App {
             return;
         }
         self.island.shelf.set_over(false);
+        self.island.shelf.set_over_phone(false);
         unsafe {
             SetTimer(Some(self.island.hwnd), WATCH, WATCH_MS, None);
         }
@@ -782,6 +811,17 @@ impl App {
             Carried::Files(paths) => paths,
             Carried::Online | Carried::Nothing => Vec::new(),
         };
+        // Let go on the phone's place: sent to the phone, the shelf left as it is.
+        if self.island.shelf.over_phone() {
+            self.island.shelf.set_dropping(false);
+            self.shelf.drag_since = None;
+            self.shelf_redraw();
+            self.tracking = false;
+            self.leave_later();
+            let sent = !paths.is_empty();
+            self.link_send_files(paths.into_iter().map(PathBuf::from).collect());
+            return if sent { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+        }
         let uris: Vec<String> = paths.iter().map(|path| uri_from_path(path)).collect();
         self.island.shelf.set_dragged(uris.clone());
         let over = self.island.state == State::Open;
