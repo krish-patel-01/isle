@@ -36,6 +36,7 @@ mod http;
 mod icons;
 mod identity;
 mod island;
+mod link;
 mod listen;
 mod lyrics;
 mod media;
@@ -173,6 +174,9 @@ const SAMPLE_MS: u32 = 2900;
 /// `--try-alert-light` (TRY_LIGHT as its wparam), it plays the sample alerts instead.
 const AGAIN_MESSAGE: u32 = WM_APP + 70;
 const TRY_LIGHT: usize = 1;
+/// Explorer's Send to → the phone (`isle.exe --send-to-phone <files>`): the files' paths, given to the running Isle
+/// by WM_COPYDATA, this its mark.
+const SEND_TO_PHONE: usize = 0x4B49_534C;
 /// Windows' energy saver turned on or off (its blur behind glass goes with it).
 const EFFECTS_MESSAGE: u32 = WM_APP + 71;
 /// The compositor's rendering device was replaced: everything drawn again.
@@ -335,6 +339,23 @@ pub fn run() {
                 GetWindowThreadProcessId(first, Some(&raw mut process));
                 // This start was the user's: the first may come to the front.
                 let _ = AllowSetForegroundWindow(process);
+                if let Some(at) = std::env::args().position(|arg| arg == "--send-to-phone") {
+                    let paths: Vec<String> = std::env::args().skip(at + 1).collect();
+                    let mut words: Vec<u16> = paths.join("\0").encode_utf16().collect();
+                    words.push(0);
+                    let data = windows::Win32::System::DataExchange::COPYDATASTRUCT {
+                        dwData: SEND_TO_PHONE,
+                        cbData: (words.len() * 2) as u32,
+                        lpData: words.as_mut_ptr().cast(),
+                    };
+                    let _ = windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+                        first,
+                        windows::Win32::UI::WindowsAndMessaging::WM_COPYDATA,
+                        None,
+                        Some(LPARAM(std::ptr::from_ref(&data) as isize)),
+                    );
+                    return;
+                }
                 let what = if std::env::args().any(|arg| arg == "--try-alert-light") {
                     TRY_LIGHT
                 } else {
@@ -372,6 +393,8 @@ pub fn run() {
         };
         APP.with(|slot| *slot.borrow_mut() = Some(app));
         with_app(|app| app.tick_clock());
+        // A paired phone (K-Isle's app) looked for.
+        with_app(|app| app.link_start());
         run_loop();
         // Quit (the tray's Quit, or the window gone): what is unsaved written, then all let go (the icon, the hot
         // keys, the hooks, the app bar: each by its own Drop).
@@ -1386,6 +1409,26 @@ impl App {
                 }
                 done
             }
+            windows::Win32::UI::WindowsAndMessaging::WM_COPYDATA => {
+                // Explorer's Send to → the phone, from a second Isle started for it.
+                let data = unsafe {
+                    (lparam.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT).as_ref()
+                };
+                let Some(data) = data.filter(|data| data.dwData == SEND_TO_PHONE && !data.lpData.is_null())
+                else {
+                    return (None, Then::Nothing);
+                };
+                let words = unsafe {
+                    std::slice::from_raw_parts(data.lpData.cast::<u16>(), data.cbData as usize / 2)
+                };
+                let paths = String::from_utf16_lossy(words)
+                    .split('\0')
+                    .filter(|path| !path.is_empty())
+                    .map(std::path::PathBuf::from)
+                    .collect();
+                self.link_send_files(paths);
+                (Some(LRESULT(1)), Then::Nothing)
+            }
             AGAIN_MESSAGE if wparam.0 == TRY_LIGHT => {
                 self.try_alert_light();
                 done
@@ -2197,7 +2240,9 @@ impl App {
     }
 
     /// New settings: saved, shown on the island at once, and in Settings if it is open.
-    fn adopt(&mut self, next: Settings) {
+    fn adopt(&mut self, mut next: Settings) {
+        // The phone as the link says, whatever Settings were adopted (a reset too).
+        next.phone = self.settings.phone.clone();
         if next == self.settings {
             return;
         }

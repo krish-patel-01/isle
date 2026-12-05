@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- The island: a pill, a spark of light at its end. -->
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M7,8h10a4,4 0,0 1,0 8h-10a4,4 0,0 1,0 -8z" />
+</vector>

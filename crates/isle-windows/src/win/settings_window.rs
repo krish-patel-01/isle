@@ -359,6 +359,8 @@ fn row_icon(key: Key) -> (&'static str, bool) {
         }
         Key::FocusDnd => symbolic("isle-moon"),
         Key::CallActivity => symbolic("isle-phone-symbolic"),
+        Key::PhonePair | Key::PhoneUnpair => symbolic("isle-smartphone-symbolic"),
+        Key::PhoneClipboard => symbolic("isle-clipboard"),
         Key::ClipboardHistory | Key::IgnoredApp(_) => symbolic("isle-clipboard"),
         Key::ClearClipboard | Key::ClearChat => symbolic("isle-trash"),
         Key::AddIgnoredApp => symbolic("isle-plus-symbolic"),

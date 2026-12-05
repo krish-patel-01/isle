@@ -180,6 +180,10 @@ pub enum Key {
     ClearClipboard,
     IgnoredApp(usize),
     AddIgnoredApp,
+    /// K-Isle's phone: pair one (the Phone code on the island), forget it, and the laptop's copies sent to it.
+    PhonePair,
+    PhoneUnpair,
+    PhoneClipboard,
     /// Answering Claude Code, and Codex, from the island (`agent-alerts-claude`, `agent-alerts-codex`).
     AgentClaude,
     AgentCodex,
@@ -945,12 +949,49 @@ pub enum Value {
 /// The groups of `section`, as they are with `settings` (glass's tint only while the island is glass).
 pub fn groups(section: Section, settings: &Settings) -> Vec<Group> {
     let mut groups = listed(section, settings);
-    // The clipboard's groups after the Pages' shortcuts.
+    // The clipboard's groups after the Pages' shortcuts, then the phone's.
     if section == Section::Pages {
         let at = groups.len().min(2);
-        groups.splice(at..at, clipboard(settings));
+        let mut added = clipboard(settings);
+        added.push(phone(settings));
+        groups.splice(at..at, added);
     }
     groups
+}
+
+/// The paired phone's group (K-Isle's link with its Android app): pair one, or its name, whether it is here and a
+/// way to forget it; and whether the laptop's copies go to it.
+fn phone(settings: &Settings) -> Group {
+    let first = match &settings.phone {
+        None => Row {
+            key: Key::PhonePair,
+            title: "Pair your phone",
+            subtitle: "Shows the Phone code on the island: scan it in the K-Isle app",
+            control: Control::Button("Pair"),
+        },
+        Some((name, connected)) => Row {
+            key: Key::PhoneUnpair,
+            title: kept(name),
+            subtitle: if *connected {
+                "Connected: files, links and copies go between them"
+            } else {
+                "Paired, not in reach: on its hotspot or the same Wi-Fi, it connects"
+            },
+            control: Control::Button("Unpair\u{2026}"),
+        },
+    };
+    Group {
+        title: "Phone",
+        rows: vec![
+            first,
+            Row {
+                key: Key::PhoneClipboard,
+                title: "Send copies to the phone",
+                subtitle: "Text you copy here is ready to paste there; passwords never go",
+                control: Control::Switch,
+            },
+        ],
+    }
 }
 
 fn listed(section: Section, settings: &Settings) -> Vec<Group> {
@@ -1664,6 +1705,8 @@ pub fn value(key: Key, settings: &Settings, starts_with_windows: bool) -> Value 
         | Key::ClearClipboard
         | Key::IgnoredApp(_)
         | Key::AddIgnoredApp
+        | Key::PhonePair
+        | Key::PhoneUnpair
         | Key::ClearChat
         | Key::AboutAi(_)
         | Key::Update
@@ -1671,6 +1714,7 @@ pub fn value(key: Key, settings: &Settings, starts_with_windows: bool) -> Value 
         Key::AlertPower => Value::On(settings.alert_power),
         Key::AlertLight => Value::On(settings.alert_light),
         Key::AlertHold => Value::On(settings.alert_hold),
+        Key::PhoneClipboard => Value::On(settings.phone_clipboard),
         Key::AlertLightColors => Value::Chosen(place(
             &crate::aura::LIGHT_COLORS,
             &settings.alert_light_colors,
@@ -1825,6 +1869,7 @@ pub fn set(settings: &Settings, key: Key, value: Value) -> Settings {
         (Key::AlertPower, Value::On(on)) => next.alert_power = on,
         (Key::AlertLight, Value::On(on)) => next.alert_light = on,
         (Key::AlertHold, Value::On(on)) => next.alert_hold = on,
+        (Key::PhoneClipboard, Value::On(on)) => next.phone_clipboard = on,
         (Key::AlertLightColors, Value::Chosen(i)) => {
             let colors = &crate::aura::LIGHT_COLORS;
             next.alert_light_colors = colors[i.min(colors.len() - 1)].0.into()

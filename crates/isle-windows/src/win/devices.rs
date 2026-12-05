@@ -549,7 +549,7 @@ fn alert_key(text: String) -> &'static str {
 }
 
 /// The alert for what `told` says.
-fn alert(told: Told) -> Alert {
+pub(in crate::win) fn alert(told: Told) -> Alert {
     let tone = match told.tone {
         Tone::Good => Some(look::GREEN),
         Tone::Bad => Some(look::RED),
@@ -705,7 +705,19 @@ impl App {
                 let _ = KillTimer(Some(self.island.hwnd), TIMERS[0]);
             },
         }
-        let devices = self.devices.bluetooth.devices().to_vec();
+        self.devices_show();
+    }
+
+    /// The Devices page shows the Bluetooth devices connected, and the paired phone while it is (K-Isle's link):
+    /// as one, should the phone be connected by Bluetooth too (its battery the link's).
+    pub(in crate::win) fn devices_show(&mut self) {
+        let mut devices = self.devices.bluetooth.devices().to_vec();
+        if let Some(phone) = self.shelf_phone_device() {
+            match devices.iter_mut().find(|device| device.name == phone.name) {
+                Some(same) => same.battery = phone.battery.or(same.battery),
+                None => devices.push(phone),
+            }
+        }
         if devices == self.island.devices.devices {
             return;
         }

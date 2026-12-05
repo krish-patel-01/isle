@@ -397,7 +397,7 @@ const GONE: &str = "It is no longer on the Shelf";
 const MAX_NAMES: usize = 999;
 
 /// The user's Downloads folder, wherever Windows keeps it.
-fn downloads() -> Option<PathBuf> {
+pub fn downloads() -> Option<PathBuf> {
     unsafe {
         let path = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok()?;
         let text = path.to_string().ok();

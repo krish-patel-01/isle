@@ -9,6 +9,7 @@
 
 pub mod clipboard;
 pub mod history;
+pub mod link;
 pub mod os;
 pub mod phone;
 pub mod previews;
@@ -95,6 +96,8 @@ pub struct Service {
     history: History,
     /// Sharing with a phone.
     phone: phone::Phone,
+    /// The paired phone (K-Isle's app).
+    link: link::PhoneLink,
     /// A press on a tile, where, which may become a drag out.
     press: Option<(String, i32, i32)>,
     /// The file to drag out once the app is free, and whether a file is being dragged out now.
@@ -144,6 +147,7 @@ impl Service {
             picture: Arc::default(),
             history: History::start(hwnd, dir, MESSAGE, CLIPS),
             phone: phone::Phone::new(hwnd),
+            link: link::PhoneLink::new(dir, dir.join("shelf")),
             press: None,
             drag_path: None,
             dragging_out: false,
@@ -262,6 +266,7 @@ impl App {
                     self.alert_done();
                 }
             }
+            Ask::OpenLink(url) => self.link_open(&url),
         }
     }
 
@@ -275,6 +280,7 @@ impl App {
             }
             CLIPS => self.clips_reads(),
             PHONE => self.phone_message(_lparam.0 == 1),
+            link::LINK => self.link_message(),
             SHELVED => self.clips_shelved(),
             PREVIEWS => self.shelf_previews(),
             PRUNED => {

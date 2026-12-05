@@ -125,6 +125,8 @@ Type: files; Name: "{userprograms}\Isle.lnk"
 
 [Icons]
 Name: "{userprograms}\K-Isle"; Filename: "{app}\isle.exe"; Comment: "The island at the top of the screen"
+; Explorer's Send to: files on to the paired phone (K-Isle's app); Explorer adds their paths.
+Name: "{usersendto}\Phone (K-Isle)"; Filename: "{app}\isle.exe"; Parameters: "--send-to-phone"; IconFilename: "{app}\isle.exe"; Comment: "Send to your paired phone"
 
 [Registry]
 ; As Isle's own "Start with Windows" sets it.

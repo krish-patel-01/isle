@@ -136,6 +136,8 @@ pub enum Ask {
     Clip(ClipAsk),
     /// Sharing with a phone.
     Phone(PhoneAsk),
+    /// A link the paired phone sent: opened in the browser (its alert's Open).
+    OpenLink(String),
 }
 
 /// A preview's pixels until first drawn, then also the bitmap made of them on the island's device (the pixels kept:

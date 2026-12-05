@@ -35,6 +35,11 @@ pub fn question(key: Key) -> Option<Question> {
             "Deleted here and from the AI\u{2019}s own history on this computer",
             "Clear",
         ),
+        Key::PhoneUnpair => (
+            "Unpair the phone?",
+            "It is forgotten here and on the phone; pair again with the Phone code",
+            "Unpair",
+        ),
         Key::ResetSettings => (
             "Reset every setting?",
             "Back to how Isle came, the Timer\u{2019}s lengths too; your data stays",

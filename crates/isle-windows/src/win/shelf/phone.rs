@@ -136,7 +136,7 @@ impl server::Host for Host {
 /// Marks a file a phone sent as come from elsewhere, as a browser marks what it downloads (the "mark of the web",
 /// its `Zone.Identifier` stream): opened, a program from it is checked by SmartScreen and a document opens in
 /// Office's Protected View. A disk without streams (FAT, exFAT) takes no mark.
-fn mark_from_elsewhere(path: &std::path::Path) {
+pub(super) fn mark_from_elsewhere(path: &std::path::Path) {
     let mut zone = path.as_os_str().to_owned();
     zone.push(":Zone.Identifier");
     let _ = std::fs::write(zone, "[ZoneTransfer]\r\nZoneId=3\r\n");
@@ -351,10 +351,16 @@ impl App {
         let hwnd = self.island.hwnd;
         let window = hwnd.0 as usize;
         let phone = &mut self.shelf.phone;
-        phone.qr = qr_rows(&session.url);
+        phone.session = Some(session);
+        // The code carries, after the address, the secret the K-Isle app pairs by (browsers never send it).
+        let fragment = self.link_pairing_begins();
+        let phone = &mut self.shelf.phone;
+        let Some(session) = phone.session.as_ref() else {
+            return;
+        };
+        phone.qr = qr_rows(&format!("{}{fragment}", session.url));
         phone.trust = trust;
         phone.asked.clear();
-        phone.session = Some(session);
         phone.starting = true;
         // Another network ends sharing; so do the screen locking and the computer sleeping.
         phone.network = NetworkInformation::NetworkStatusChanged(
@@ -515,6 +521,7 @@ impl App {
             if let Some(token) = phone.network.take() {
                 let _ = NetworkInformation::RemoveNetworkStatusChanged(token);
             }
+            self.link_pairing_ends();
             self.shelf.phone.asked.clear();
             self.shelf_forget_alert("phone-ask");
             // Stopped because this computer's network changed: said once, so it isn't a mystery.
@@ -597,6 +604,19 @@ impl App {
             self.island.changed(&self.graphics, &self.settings);
         }
         self.shelf_redraw();
+    }
+
+    /// The K-Isle app paired by the code: sharing stops, unless a phone's browser is using it.
+    pub(super) fn phone_paired(&mut self) {
+        let browsing = self
+            .shelf
+            .phone
+            .session
+            .as_ref()
+            .is_some_and(|session| !session.phones(Status::Allowed).is_empty());
+        if !browsing {
+            self.phone_stop();
+        }
     }
 
     /// Whether the alert on show is a phone's ask just answered on it.

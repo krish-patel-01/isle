@@ -35,6 +35,12 @@ pub(super) fn press(key: Key) {
             });
         }
         Key::AddIgnoredApp => add_ignored(owner),
+        Key::PhonePair => {
+            with_app(App::link_pair);
+        }
+        Key::PhoneUnpair => {
+            with_app(App::link_unpair);
+        }
         Key::BotColor | Key::BotGlow => own_colour(owner, key),
         Key::Update => {
             with_app(App::settings_update);

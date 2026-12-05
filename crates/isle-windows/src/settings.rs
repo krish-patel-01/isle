@@ -152,6 +152,11 @@ pub struct Settings {
     /// An alert stays, its light breathing, until the pointer comes onto the island (K-Isle's, as our first build
     /// had it): none goes by unseen.
     pub alert_hold: bool,
+    /// The laptop's copies go to the paired phone (K-Isle's link).
+    pub phone_clipboard: bool,
+    /// The paired phone as Settings shows it, its name and whether it is connected: never saved, the link says.
+    #[serde(skip)]
+    pub phone: Option<(String, bool)>,
     pub alert_bluetooth: bool,
     pub alert_bluetooth_battery: bool,
     /// The playing song's lyrics looked up on LRCLIB (lyrics-online), and on NetEase too when LRCLIB has none
@@ -277,6 +282,8 @@ impl Default for Settings {
             alert_light: true,
             alert_light_colors: "assistant".into(),
             alert_hold: true,
+            phone_clipboard: true,
+            phone: None,
             alert_bluetooth: true,
             alert_bluetooth_battery: true,
             lyrics_online: true,

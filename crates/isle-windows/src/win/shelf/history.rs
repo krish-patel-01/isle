@@ -197,7 +197,7 @@ pub(in crate::win) fn clock_offset() -> i64 {
 
 impl App {
     /// Whether copies are kept: on in Settings, and the Shelf page in the island (nothing kept that can't be seen).
-    fn clips_on(&self) -> bool {
+    pub(super) fn clips_on(&self) -> bool {
         self.settings.clipboard_history && self.island.shelf.shown
     }
 
@@ -207,7 +207,7 @@ impl App {
         if self.shelf.history.own.take() == Some(now) {
             return;
         }
-        if !self.clips_on() {
+        if !self.clips_on() && !self.link_wants_clips() {
             return;
         }
         self.shelf.history.reader.read(Rules {
@@ -222,6 +222,7 @@ impl App {
         let on = self.clips_on();
         let now = now_ms();
         let mut changed = false;
+        let mut to_phone: Vec<String> = Vec::new();
         let history = &mut self.shelf.history;
         for read in reads {
             let (clip, app) = match read {
@@ -232,6 +233,7 @@ impl App {
                             continue;
                         }
                     }
+                    to_phone.push(text.clone());
                     (Clip::from_text(&text).ok(), app)
                 }
                 Read::Files { uris, app } => (Clip::from_uris(uris).ok(), app),
@@ -281,6 +283,9 @@ impl App {
             self.shelf.history.save();
             self.clips_sync();
         }
+        for text in to_phone {
+            self.link_clip(&text);
+        }
     }
 
     /// The cards show the history as it is.
@@ -290,7 +295,8 @@ impl App {
             .cloned()
             .collect();
         let off = !self.clips_on();
-        self.shelf.history.listen(self.island.hwnd, !off);
+        let phone = self.link_wants_clips();
+        self.shelf.history.listen(self.island.hwnd, !off || phone);
         self.island.shelf.clips.set(items, off);
         self.clips_needs();
         self.island.changed(&self.graphics, &self.settings);
