@@ -12,6 +12,9 @@ use isle_core::battery::{DeviceBatteries, low_level};
 pub const LOW_BATTERY: u8 = 20;
 /// A device that connects is told of once it has held this long, its battery read by then (BATTERY_GRACE).
 pub const BATTERY_GRACE_MS: i64 = 2500;
+/// A device that drops is told of once it has stayed away this long: one that is back by then (earbuds setting up
+/// their audio, say) was never gone, and is not told of again.
+pub const DISCONNECT_GRACE_MS: i64 = 4000;
 /// Plugged in and out again within this, as a charge limit can make a battery seem to, alerts once (FLAP_WINDOW).
 pub const FLAP_WINDOW_MS: i64 = 30_000;
 /// How long an alert shows: a change (STATUS_DURATION), and a low battery (REMINDER_DURATION) in alerts.js.
@@ -170,6 +173,8 @@ pub struct Bluetooth {
     shown: Vec<Device>,
     /// Connected, told of once BATTERY_GRACE_MS has passed (by their id, and since when).
     waiting: Vec<(String, i64)>,
+    /// Shown but gone, told of once DISCONNECT_GRACE_MS has passed (by their id, and since when).
+    leaving: Vec<(String, i64)>,
     lows: DeviceBatteries,
     /// Windows has listed what was there as Isle started: those are shown without an alert.
     started: bool,
@@ -193,14 +198,15 @@ impl Bluetooth {
         }
         let mut events = Vec::new();
         let here = |id: &str| connected.iter().find(|device| device.id == id);
-        // Gone: told of, if it had been shown; one that went before it was is no news.
+        // Gone: told of once it has stayed away, if it had been shown; one that went before it was is no news.
         let mut kept = Vec::new();
         for device in std::mem::take(&mut self.shown) {
             match here(&device.id) {
-                Some(now) => {
-                    let mut next = now.clone();
+                Some(back) => {
+                    self.leaving.retain(|(id, _)| *id != device.id);
+                    let mut next = back.clone();
                     // Its first reading (or one before it is told of) is no way down.
-                    if let (Some(before), Some(level)) = (device.battery, now.battery)
+                    if let (Some(before), Some(level)) = (device.battery, back.battery)
                         && self.lows.reading(&device.id, before, level).is_some()
                     {
                         events.push(Event::Low(next.clone()));
@@ -211,8 +217,20 @@ impl Bluetooth {
                     kept.push(next);
                 }
                 None => {
-                    self.lows.forget(&device.id);
-                    events.push(Event::Disconnected(device));
+                    let since = match self.leaving.iter().find(|(id, _)| *id == device.id) {
+                        Some((_, since)) => *since,
+                        None => {
+                            self.leaving.push((device.id.clone(), now));
+                            now
+                        }
+                    };
+                    if now - since >= DISCONNECT_GRACE_MS {
+                        self.leaving.retain(|(id, _)| *id != device.id);
+                        self.lows.forget(&device.id);
+                        events.push(Event::Disconnected(device));
+                    } else {
+                        kept.push(device);
+                    }
                 }
             }
         }
@@ -239,12 +257,17 @@ impl Bluetooth {
         events
     }
 
-    /// When the next device waiting is due to be told of (epoch ms).
+    /// When the next device waiting or leaving is due to be told of (epoch ms).
     pub fn next_due(&self) -> Option<i64> {
-        self.waiting
+        let coming = self
+            .waiting
             .iter()
-            .map(|(_, since)| since + BATTERY_GRACE_MS)
-            .min()
+            .map(|(_, since)| since + BATTERY_GRACE_MS);
+        let going = self
+            .leaving
+            .iter()
+            .map(|(_, since)| since + DISCONNECT_GRACE_MS);
+        coming.chain(going).min()
     }
 }
 
@@ -500,9 +523,35 @@ mod tests {
         let events = bluetooth.update(3_500, &[device("a", Some(80))], true);
         assert_eq!(events, [Event::Connected(device("a", Some(80)))]);
         assert_eq!(bluetooth.next_due(), None);
-        let events = bluetooth.update(9_000, &[], true);
+        // Gone: still shown until it has stayed away, then told of.
+        assert!(bluetooth.update(9_000, &[], true).is_empty());
+        assert_eq!(bluetooth.devices().len(), 1);
+        assert_eq!(bluetooth.next_due(), Some(13_000));
+        let events = bluetooth.update(13_000, &[], true);
         assert_eq!(events, [Event::Disconnected(device("a", Some(80)))]);
         assert!(bluetooth.devices().is_empty());
+        assert_eq!(bluetooth.next_due(), None);
+    }
+
+    #[test]
+    fn a_device_that_drops_for_a_moment_is_not_told_of_again() {
+        let mut bluetooth = Bluetooth::default();
+        bluetooth.update(0, &[device("a", Some(60))], true);
+        // Earbuds setting up their audio: away for a second, then back.
+        assert!(bluetooth.update(1_000, &[], true).is_empty());
+        assert!(
+            bluetooth
+                .update(2_000, &[device("a", Some(60))], true)
+                .is_empty()
+        );
+        assert_eq!(bluetooth.next_due(), None);
+        // Away again later: its wait starts afresh.
+        assert!(bluetooth.update(20_000, &[], true).is_empty());
+        assert!(bluetooth.update(23_000, &[], true).is_empty());
+        assert_eq!(
+            bluetooth.update(24_000, &[], true),
+            [Event::Disconnected(device("a", Some(60)))]
+        );
     }
 
     #[test]

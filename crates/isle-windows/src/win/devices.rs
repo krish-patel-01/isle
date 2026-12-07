@@ -60,9 +60,12 @@ const POWER_SOURCE: GUID = GUID::from_u128(0x5d3e9a59_e9d5_4b00_a6bd_ff34ff51654
 const PERCENTAGE: GUID = GUID::from_u128(0xa7ad8041_b45a_4cae_87a3_eecbb468a9e1);
 
 /// The device property a Bluetooth device's battery is kept in (DEVPKEY_Bluetooth_Battery), and the properties
-/// asked of each paired device: whether it is connected, its container, and its kind.
+/// asked of each paired device: whether it is connected and present, its container, and its kind.
 const BATTERY: &str = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2";
 const CONNECTED: &str = "System.Devices.Aep.IsConnected";
+/// Whether Bluetooth can reach it now: with Bluetooth turned off every paired device is not present, though Windows
+/// leaves the one that was connected as connected until Bluetooth is on again (and then says it went, long after).
+const PRESENT: &str = "System.Devices.Aep.IsPresent";
 const CONTAINER: &str = "System.Devices.Aep.ContainerId";
 const MAJOR: &str = "System.Devices.Aep.Bluetooth.Cod.Major";
 const MINOR: &str = "System.Devices.Aep.Bluetooth.Cod.Minor";
@@ -161,11 +164,11 @@ impl Service {
         let lists = [
             (
                 BluetoothDevice::GetDeviceSelectorFromPairingState(true),
-                [CONNECTED, CONTAINER, MAJOR, MINOR].as_slice(),
+                [CONNECTED, PRESENT, CONTAINER, MAJOR, MINOR].as_slice(),
             ),
             (
                 BluetoothLEDevice::GetDeviceSelectorFromPairingState(true),
-                [CONNECTED, CONTAINER, APPEARANCE].as_slice(),
+                [CONNECTED, PRESENT, CONTAINER, APPEARANCE].as_slice(),
             ),
         ];
         for (list, (selector, properties)) in lists.into_iter().enumerate() {
@@ -177,7 +180,8 @@ impl Service {
             };
             // A Windows without one of the kind's properties: asked again for what every one has.
             let started = selector.ok().and_then(|selector| {
-                start(&selector, properties).or_else(|| start(&selector, &[CONNECTED, CONTAINER]))
+                start(&selector, properties)
+                    .or_else(|| start(&selector, &[CONNECTED, PRESENT, CONTAINER]))
             });
             match started {
                 Some(watcher) => self.watchers.push(watcher),
@@ -345,10 +349,10 @@ fn endpoint(info: DeviceInformation) -> Endpoint {
         .ok()
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| "Bluetooth device".into());
+    let flag = |key: &str| value(key).and_then(|v| v.GetBoolean().ok());
     Endpoint {
-        connected: value(CONNECTED)
-            .and_then(|v| v.GetBoolean().ok())
-            .unwrap_or(false),
+        // Connected only while Bluetooth can reach it (a Windows that doesn't say whether it is present: as it is).
+        connected: flag(CONNECTED).unwrap_or(false) && flag(PRESENT).unwrap_or(true),
         container: value(CONTAINER)
             .and_then(|v| v.GetGuid().ok())
             .map(|guid| braced(&guid)),
