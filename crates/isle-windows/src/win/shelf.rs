@@ -820,7 +820,11 @@ impl App {
             self.leave_later();
             let sent = !paths.is_empty();
             self.link_send_files(paths.into_iter().map(PathBuf::from).collect());
-            return if sent { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+            return if sent {
+                DROPEFFECT_COPY
+            } else {
+                DROPEFFECT_NONE
+            };
         }
         let uris: Vec<String> = paths.iter().map(|path| uri_from_path(path)).collect();
         self.island.shelf.set_dragged(uris.clone());

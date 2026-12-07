@@ -1449,9 +1449,11 @@ impl App {
             windows::Win32::UI::WindowsAndMessaging::WM_COPYDATA => {
                 // Explorer's Send to → the phone, from a second Isle started for it.
                 let data = unsafe {
-                    (lparam.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT).as_ref()
+                    (lparam.0 as *const windows::Win32::System::DataExchange::COPYDATASTRUCT)
+                        .as_ref()
                 };
-                let Some(data) = data.filter(|data| data.dwData == SEND_TO_PHONE && !data.lpData.is_null())
+                let Some(data) =
+                    data.filter(|data| data.dwData == SEND_TO_PHONE && !data.lpData.is_null())
                 else {
                     return (None, Then::Nothing);
                 };

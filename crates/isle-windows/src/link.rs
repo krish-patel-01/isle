@@ -74,25 +74,49 @@ pub struct Found {
 #[serde(tag = "t", rename_all = "lowercase")]
 pub enum Message {
     /// First, each way: the sender's name (the phone's model, the computer's name).
-    Hi { name: String },
+    Hi {
+        name: String,
+    },
     /// Pairing, laptop to phone: the phone's id and its lasting secret (base64url).
-    Paired { id: String, secret: String },
+    Paired {
+        id: String,
+        secret: String,
+    },
     /// Either way, while nothing else is said.
     Ping,
     /// Phone to laptop: its battery.
-    Battery { level: u8, charging: bool },
+    Battery {
+        level: u8,
+        charging: bool,
+    },
     /// Either way: the clipboard's text.
-    Clip { text: String },
+    Clip {
+        text: String,
+    },
     /// Either way: a link to open.
-    Link { url: String },
+    Link {
+        url: String,
+    },
     /// Phone to laptop: text shared (not a link).
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// A file begins; its pieces follow, then `End`.
-    File { id: u32, name: String, size: u64 },
-    End { id: u32 },
+    File {
+        id: u32,
+        name: String,
+        size: u64,
+    },
+    End {
+        id: u32,
+    },
     /// The receiver has it all, or gives it up.
-    Got { id: u32 },
-    Cancel { id: u32 },
+    Got {
+        id: u32,
+    },
+    Cancel {
+        id: u32,
+    },
     /// Either side forgot the other.
     Unpair,
 }

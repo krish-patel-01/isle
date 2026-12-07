@@ -25,10 +25,10 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1, D2D1_DASH_STYLE_CUSTOM,
-    D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES1, ID2D1Bitmap1, ID2D1DeviceContext5,
-    ID2D1Factory1, ID2D1RenderTarget,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_PROPERTIES1,
+    D2D1_DASH_STYLE_CUSTOM, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
+    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES1,
+    ID2D1Bitmap1, ID2D1DeviceContext5, ID2D1Factory1, ID2D1RenderTarget,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_WORD_WRAPPING_EMERGENCY_BREAK, IDWriteTextLayout1,
@@ -938,7 +938,11 @@ impl ShelfPage {
         let _ = dashed(cx, &rounded, cx.white(line));
         let icon = cx.px(PHONE_DROP_ICON);
         let spacing = cx.px(EMPTY_SPACING);
-        let words = if lit { "Let go to send" } else { "Send to phone" };
+        let words = if lit {
+            "Let go to send"
+        } else {
+            "Send to phone"
+        };
         let title = cx.fitted(name, Style::Small, place.w - cx.px(16.0));
         let hint = cx.fitted(words, Style::SmallQuiet, place.w - cx.px(16.0));
         let height = icon
@@ -961,7 +965,13 @@ impl ShelfPage {
             y += title.height + spacing;
         }
         if let Some(hint) = hint {
-            let ink = cx.white(if lit { 0.9 } else if cx.glass { 0.67 } else { 0.5 });
+            let ink = cx.white(if lit {
+                0.9
+            } else if cx.glass {
+                0.67
+            } else {
+                0.5
+            });
             let _ = hint.draw(cx.context, middle_x - hint.width / 2.0, y, ink);
         }
     }

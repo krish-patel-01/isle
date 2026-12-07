@@ -21,9 +21,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use crate::link::{
-    Answer, CHUNK, Found, Frame, Hello, MAGIC, MAX_FILE, MAX_GREETING, MAX_TEXT, Message, PAIR, PORT,
-    Probe, TO_LAPTOP, TO_PHONE, VERSION, base64url, from_base64url, key_input, piece, read_frame,
-    read_frame_up_to, write_frame,
+    Answer, CHUNK, Found, Frame, Hello, MAGIC, MAX_FILE, MAX_GREETING, MAX_TEXT, Message, PAIR,
+    PORT, Probe, TO_LAPTOP, TO_PHONE, VERSION, base64url, from_base64url, key_input, piece,
+    read_frame, read_frame_up_to, write_frame,
 };
 use crypto::{Way, hmac};
 
@@ -62,15 +62,30 @@ pub enum Out {
 /// What the link tells the island.
 #[derive(Debug)]
 pub enum Event {
-    Connected { name: String, address: IpAddr },
+    Connected {
+        name: String,
+        address: IpAddr,
+    },
     Disconnected,
-    Paired { id: String, secret: [u8; 32], name: String, address: IpAddr },
+    Paired {
+        id: String,
+        secret: [u8; 32],
+        name: String,
+        address: IpAddr,
+    },
     Said(Message),
     /// A file came, whole, at `path` (in the incoming folder), named `name`.
-    Received { path: PathBuf, name: String },
+    Received {
+        path: PathBuf,
+        name: String,
+    },
     /// A file went (the phone has it all), or didn't.
-    Sent { name: String },
-    Failed { name: String },
+    Sent {
+        name: String,
+    },
+    Failed {
+        name: String,
+    },
 }
 
 pub struct Link {
@@ -194,7 +209,9 @@ fn run(from_island: &Receiver<Out>, back: &Sender<Out>, tell: &Tell, incoming: &
             look = true;
         } else {
             let got = match wait {
-                None => from_island.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                None => from_island
+                    .recv()
+                    .map_err(|_| RecvTimeoutError::Disconnected),
                 Some(wait) => from_island.recv_timeout(wait),
             };
             match got {
@@ -228,7 +245,15 @@ fn run(from_island: &Receiver<Out>, back: &Sender<Out>, tell: &Tell, incoming: &
                     found.address = Some(connection.address);
                 }
                 let id = phone.as_ref().map(|phone| phone.id.clone());
-                let gone = keep(connection, id.as_deref(), &mut pairing, from_island, back, tell, incoming);
+                let gone = keep(
+                    connection,
+                    id.as_deref(),
+                    &mut pairing,
+                    from_island,
+                    back,
+                    tell,
+                    incoming,
+                );
                 tell.tell(Event::Disconnected);
                 match gone {
                     Gone::Closed => {}
@@ -427,7 +452,12 @@ fn computer_name() -> String {
 }
 
 /// Connects to `address` and greets the phone as `id`, by `secret`; `pairing` gives it its lasting id and secret.
-fn connect(address: IpAddr, id: &str, secret: &[u8; 32], pairing: Option<()>) -> Option<Connection> {
+fn connect(
+    address: IpAddr,
+    id: &str,
+    secret: &[u8; 32],
+    pairing: Option<()>,
+) -> Option<Connection> {
     let mut stream = TcpStream::connect_timeout(&SocketAddr::new(address, PORT), CONNECT).ok()?;
     stream.set_read_timeout(Some(HANDSHAKE)).ok()?;
     stream.set_nodelay(true).ok()?;
@@ -530,18 +560,19 @@ fn keep(
             address,
         });
     }
-    tell.tell(Event::Connected {
-        name,
-        address,
-    });
+    tell.tell(Event::Connected { name, address });
     let heard = Arc::new(AtomicU64::new(0));
     let started = Instant::now();
     let Ok(reading) = stream.try_clone() else {
         return Gone::Closed;
     };
     {
-        let (back, tell, heard, incoming) =
-            (back.clone(), tell.clone(), heard.clone(), incoming.to_path_buf());
+        let (back, tell, heard, incoming) = (
+            back.clone(),
+            tell.clone(),
+            heard.clone(),
+            incoming.to_path_buf(),
+        );
         let spawned = std::thread::Builder::new()
             .name("isle-link-read".into())
             .spawn(move || {
@@ -560,7 +591,9 @@ fn keep(
         if since_heard > SILENT {
             break Gone::Closed;
         }
-        let wait = PING.saturating_sub(last_sent.elapsed()).max(Duration::from_millis(50));
+        let wait = PING
+            .saturating_sub(last_sent.elapsed())
+            .max(Duration::from_millis(50));
         let sent = match from_island.recv_timeout(wait) {
             Ok(Out::Send(message)) => send_message(&mut writing, &mut send, &message),
             Ok(Out::File(path)) => send_file(&mut writing, &mut send, &path, tell),
@@ -726,9 +759,16 @@ fn read(
             Some(Frame::Message(Message::File { id, name, size })) => {
                 drop_coming(&mut coming);
                 let name = crate::share::files::sanitize(&name);
-                let name = if name.is_empty() { "file".to_owned() } else { name };
+                let name = if name.is_empty() {
+                    "file".to_owned()
+                } else {
+                    name
+                };
                 let _ = std::fs::create_dir_all(incoming);
-                let temp = incoming.join(format!(".coming-{}", base64url(&crate::share::session::random::<6>())));
+                let temp = incoming.join(format!(
+                    ".coming-{}",
+                    base64url(&crate::share::session::random::<6>())
+                ));
                 let free = crate::share::free_space(incoming).unwrap_or(u64::MAX);
                 match File::create(&temp) {
                     Ok(file) if size <= MAX_FILE && size < free.saturating_sub(512 << 20) => {
@@ -780,7 +820,10 @@ fn read(
             }
             Some(Frame::Message(Message::Cancel { id })) => {
                 if coming.as_ref().is_some_and(|file| file.id == id) {
-                    let name = coming.as_ref().map(|file| file.name.clone()).unwrap_or_default();
+                    let name = coming
+                        .as_ref()
+                        .map(|file| file.name.clone())
+                        .unwrap_or_default();
                     drop_coming(&mut coming);
                     tell.tell(Event::Failed { name });
                 } else if let Some(name) = take_pending(id) {

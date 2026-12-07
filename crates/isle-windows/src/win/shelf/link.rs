@@ -94,7 +94,10 @@ impl PhoneLink {
         Some(Phone {
             id: paired.id.clone(),
             secret: self.secret?,
-            address: paired.address.as_deref().and_then(|address| address.parse().ok()),
+            address: paired
+                .address
+                .as_deref()
+                .and_then(|address| address.parse().ok()),
         })
     }
 
@@ -383,7 +386,8 @@ impl App {
                 link.sent_clip = None;
                 if let Some(paired) = link.paired.as_mut() {
                     let address = address.to_string();
-                    let changed = paired.address.as_deref() != Some(&address) || paired.name != name;
+                    let changed =
+                        paired.address.as_deref() != Some(&address) || paired.name != name;
                     paired.address = Some(address);
                     paired.name = name;
                     if changed {
@@ -394,14 +398,21 @@ impl App {
                 self.devices_show();
                 self.link_settings();
                 if back && let Some(device) = self.shelf.link.device() {
-                    self.post(crate::win::devices::alert(device_told(&DeviceEvent::Connected(device))));
+                    self.post(crate::win::devices::alert(device_told(
+                        &DeviceEvent::Connected(device),
+                    )));
                 }
             }
             Event::Disconnected => self.link_gone(),
             Event::Said(message) => self.link_said(message),
             Event::Received { path, name } => self.link_received(&path, &name),
             Event::Sent { name } => {
-                let phone = self.shelf.link.connected.clone().unwrap_or_else(|| "the phone".into());
+                let phone = self
+                    .shelf
+                    .link
+                    .connected
+                    .clone()
+                    .unwrap_or_else(|| "the phone".into());
                 self.shelf_tell(Alert {
                     key: "link-sending",
                     lead: Lead::Icon("isle-check-symbolic"),
@@ -418,7 +429,8 @@ impl App {
                     key: "link-failed",
                     lead: Lead::Icon("isle-warning-symbolic"),
                     title: format!("Couldn\u{2019}t move {name}"),
-                    subtitle: "The phone and the laptop lost each other, or there was no room".into(),
+                    subtitle: "The phone and the laptop lost each other, or there was no room"
+                        .into(),
                     title_lines: 2,
                     tone: Some(crate::look::RED),
                     millis: ALERT_MS,
@@ -430,7 +442,12 @@ impl App {
     }
 
     fn link_said(&mut self, message: Message) {
-        let phone = self.shelf.link.connected.clone().unwrap_or_else(|| "your phone".into());
+        let phone = self
+            .shelf
+            .link
+            .connected
+            .clone()
+            .unwrap_or_else(|| "your phone".into());
         match message {
             Message::Battery { level, charging } => {
                 let level = level.min(100);
@@ -451,7 +468,9 @@ impl App {
                     && self.settings.alert_bluetooth_battery
                     && let Some(device) = self.shelf.link.device()
                 {
-                    self.post(crate::win::devices::alert(device_told(&DeviceEvent::Low(device))));
+                    self.post(crate::win::devices::alert(device_told(&DeviceEvent::Low(
+                        device,
+                    ))));
                 }
             }
             Message::Clip { text } | Message::Text { text } => {
@@ -523,7 +542,12 @@ impl App {
 
     /// A file came from the phone: onto the Shelf, or into Downloads should the Shelf be full or hidden.
     fn link_received(&mut self, path: &Path, name: &str) {
-        let phone = self.shelf.link.connected.clone().unwrap_or_else(|| "your phone".into());
+        let phone = self
+            .shelf
+            .link
+            .connected
+            .clone()
+            .unwrap_or_else(|| "your phone".into());
         let text = path.to_string_lossy().into_owned();
         let shelved = self.island.shelf.shown
             && self.shelf.shelf.add(ShelfItem {
@@ -550,9 +574,8 @@ impl App {
             });
             return;
         }
-        let saved = os::downloads().and_then(|downloads| {
-            crate::share::files::publish(path, &downloads, name).ok()
-        });
+        let saved = os::downloads()
+            .and_then(|downloads| crate::share::files::publish(path, &downloads, name).ok());
         match saved {
             Some(saved) => {
                 super::phone::mark_from_elsewhere(&saved);

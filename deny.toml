@@ -28,6 +28,13 @@ allow = [
     "Unlicense",
 ]
 confidence-threshold = 0.9
+# sherpa-onnx's build script unpacks its prebuilt libraries with the zip crate, whose decompressors bring these
+# licences; they run at build time only and none of them is in isle.exe. All are permissive and GPL-3 compatible.
+exceptions = [
+    { crate = "libbz2-rs-sys", allow = ["bzip2-1.0.6"] },
+    { crate = "ppmd-rust", allow = ["CC0-1.0", "MIT-0"] },
+    { crate = "zstd-sys", allow = ["BSD-2-Clause"] },
+]
 
 [bans]
 multiple-versions = "allow"
